@@ -1,9 +1,25 @@
-import { Teacher, Exam, Hall, Assignment } from '../types';
-import { compactTimeKey, doTimeRangesOverlap } from './timings';
+import { Teacher, Exam, Hall, Assignment, ExamGroup, HallAssignedLevel } from '../types';
+import { compactTimeKey, doTimeRangesOverlap, parseTimeRangeToMinutes, getArabicDayName } from './timings';
+
+export interface AllocationCompliance {
+  totalPositions: number;
+  assignedPositions: number;
+  uncoveredPositions: number;
+  absenceViolations: number;
+  conflictViolations: number;
+  specialtyViolations: number;
+  ownSubjectPeriodViolations: number;
+  maxOnePerDayViolations: number;
+  oneDayOffViolations: number;
+  minDuties: number;
+  maxDuties: number;
+  isFullyCompliant: boolean;
+}
 
 export interface AllocationResult {
   assignments: Omit<Assignment, 'id'>[];
   stats: Record<string, number>; // teacherId -> totalHours
+  compliance: AllocationCompliance;
 }
 
 export function normalizeArabic(text: string): string {
@@ -15,9 +31,107 @@ export function normalizeArabic(text: string): string {
     .replace(/[أإآ]/g, 'ا')         // Normalize Alef
     .replace(/ى/g, 'ي')             // Normalize Ya
     .replace(/ة/g, 'ه')             // Normalize Taa Marbouta
-    .replace(/[\-_]/g, ' ')         // Punctuation
-    .replace(/\s+/g, ' ');          // Collapse spaces
+    .replace(/[\-_()\/\\،,]/g, ' ') // Punctuation
+    .replace(/\s+/g, ' ')           // Collapse spaces
+    .trim();
 }
+
+export function isBelhiaYacine(name?: string): boolean {
+  if (!name) return false;
+  const n = normalizeArabic(name);
+  return (n.includes('بلحيه') || n.includes('بلحية')) && n.includes('ياسين');
+}
+
+const stripAlPrefix = (str: string): string =>
+  str
+    .split(' ')
+    .filter(Boolean)
+    .map(w => (w.startsWith('ال') && w.length > 3 ? w.slice(2) : w))
+    .join(' ');
+
+// Generic descriptor tokens that must NOT independently match across distinct subjects
+// (e.g. 'لغة' across العربية/الفرنسية/الإنجليزية, 'علوم' across الفيزيائية/الطبيعة/الإسلامية,
+// 'هندسة' across المدنية/الميكانيكية/الكهربائية/الطرائق)
+const GENERIC_SUBJECT_STOPWORDS = new Set([
+  'لغه',
+  'اللغه',
+  'علوم',
+  'العلوم',
+  'ماده',
+  'الماده',
+  'تربيه',
+  'التربيه',
+  'اداب',
+  'ادابها',
+  'الاداب',
+  'هندسه',
+  'الهندسه',
+  'تقني',
+  'تكنولوجيا',
+  'تسيير',
+  'اقتصاد',
+  'حياة',
+  'والحياة',
+  'وحياة',
+  'طبيعه',
+  'اجنبيه',
+  'الاجنبيه',
+  'عام',
+  'عامه',
+  'مشترك',
+]);
+
+// Canonical curriculum equivalence groups (handles common teacher specialty shorthand)
+const SUBJECT_SYNONYM_GROUPS: string[][] = [
+  ['عربيه', 'عربي', 'ادب عربي', 'لغه عربيه', 'لغه عربيه وادابها'],
+  ['فرنسيه', 'فرنسي', 'لغه فرنسيه'],
+  ['انجليزيه', 'انجليزي', 'انقليزيه', 'لغه انجليزيه'],
+  ['المانيه', 'الماني', 'لغه المانيه'],
+  ['اسبانيه', 'اسپانيه', 'اسباني', 'لغه اسبانيه'],
+  ['ايطاليه', 'ايطالي', 'لغه ايطاليه'],
+  ['امازيغيه', 'امازيغي', 'لغه امازيغيه'],
+  ['فيزياء', 'فيزيائيه', 'علوم فيزيائيه', 'فيزياء وكيمياء'],
+  ['علوم طبيعيه', 'طبيعيه', 'علوم طبيعه', 'علوم الطبيعه', 'علوم طبيعه وحياة', 'احياء', 'بيولوجيا'],
+  ['اسلاميه', 'تربيه اسلاميه', 'علوم اسلاميه', 'شريعه', 'شريعه اسلاميه'],
+  ['رياضيات'],
+  ['تاريخ', 'جغرافيا', 'تاريخ وجغرافيا', 'اجتماعيات'],
+  ['فلسفه'],
+  ['اعلام الي', 'معلوماتيه'],
+  ['تسيير مالي', 'محاسبه', 'تسيير مالي ومحاسبي', 'تسيير والمحاسبه'],
+  ['اقتصاد ومناجمنت', 'اقتصاد و مناجمنت', 'اقتصاد'],
+  ['قانون'],
+  ['هندسه مدنيه', 'مدنيه'],
+  ['هندسه ميكانيكيه', 'ميكانيك', 'ميكانيكيه'],
+  ['هندسه كهربائيه', 'كهرباء', 'كهربائيه'],
+  ['هندسه طرائق', 'هندسه الطرائق', 'طرائق'],
+  ['تربيه بدنيه', 'بدنيه', 'رياضه', 'تربيه بدنيه ورياضيه', 'رياضه بدنيه'],
+  ['فنون', 'تربيه فنيه', 'رسم', 'موسيقي', 'مسرح', 'فنون سمعي بصري موسيقي مسرح رسم'],
+];
+
+const getCanonicalSubjectGroups = (clean: string): Set<number> => {
+  const matched = new Set<number>();
+  if (!clean) return matched;
+  const tokens = clean.split(' ').filter(Boolean);
+  SUBJECT_SYNONYM_GROUPS.forEach((group, groupIdx) => {
+    for (const alias of group) {
+      if (clean === alias) {
+        matched.add(groupIdx);
+        return;
+      }
+      // Match whole multi-word alias or exact single token (avoid 'رياضيات' hitting 'بدنيه ورياضيه')
+      if (alias.includes(' ')) {
+        if (clean.includes(alias) || alias.includes(clean)) {
+          matched.add(groupIdx);
+          return;
+        }
+      } else if (tokens.includes(alias)) {
+        matched.add(groupIdx);
+        return;
+      }
+    }
+  });
+  return matched;
+};
 
 export function isSameSubject(specialty: string, subject: string): boolean {
   if (!specialty || !subject) return false;
@@ -25,26 +139,37 @@ export function isSameSubject(specialty: string, subject: string): boolean {
   const s2 = normalizeArabic(subject);
 
   if (!s1 || !s2) return false;
+  if (s1 === 'عام' || s1 === 'عامه') return false;
   if (s1 === s2) return true;
 
-  // Substring match
-  if (s1.includes(s2) || s2.includes(s1)) return true;
+  const clean1 = stripAlPrefix(s1);
+  const clean2 = stripAlPrefix(s2);
 
-  // Strip 'ال' prefix
-  const stripAl = (str: string) => str.split(' ').map(w => w.startsWith('ال') ? w.slice(2) : w).join(' ');
-  const clean1 = stripAl(s1);
-  const clean2 = stripAl(s2);
-
+  if (!clean1 || !clean2) return false;
   if (clean1 === clean2) return true;
-  if (clean1.includes(clean2) || clean2.includes(clean1)) return true;
 
-  // Key word overlap
-  const words1 = clean1.split(' ').filter(w => w.length > 2);
-  const words2 = clean2.split(' ').filter(w => w.length > 2);
+  // Substring match when string is distinctive (not a standalone stopword and >= 4 chars)
+  if (clean1.length >= 4 && !GENERIC_SUBJECT_STOPWORDS.has(clean1) && clean2.includes(clean1)) {
+    return true;
+  }
+  if (clean2.length >= 4 && !GENERIC_SUBJECT_STOPWORDS.has(clean2) && clean1.includes(clean2)) {
+    return true;
+  }
+
+  // Canonical synonym group match (e.g. 'فيزياء' <-> 'العلوم الفيزيائية', 'عربية' <-> 'اللغة العربية وآدابها')
+  const groups1 = getCanonicalSubjectGroups(clean1);
+  const groups2 = getCanonicalSubjectGroups(clean2);
+  for (const g of groups1) {
+    if (groups2.has(g)) return true;
+  }
+
+  // Specific non-stopword keyword overlap (exact word equality only)
+  const words1 = clean1.split(' ').filter(w => w.length > 2 && !GENERIC_SUBJECT_STOPWORDS.has(w) && w !== 'و');
+  const words2 = clean2.split(' ').filter(w => w.length > 2 && !GENERIC_SUBJECT_STOPWORDS.has(w) && w !== 'و');
 
   for (const w1 of words1) {
     for (const w2 of words2) {
-      if (w1 === w2 || (w1.length > 3 && w2.length > 3 && (w1.includes(w2) || w2.includes(w1)))) {
+      if (w1 === w2) {
         return true;
       }
     }
@@ -61,6 +186,7 @@ export interface AllocationOptions {
   exemptOnOwnSubjectDay?: boolean; // إعفاء الأستاذ فترة امتحان مادته لمرافقة تلاميذه
   oneDayOff?: boolean;
   separateLevelTimings?: boolean;
+  examGroups?: ExamGroup[];
 }
 
 interface DutyPosition {
@@ -70,8 +196,179 @@ interface DutyPosition {
   timeRange?: string;
   duration: number;
   hallId: string;
-  targetExams: Exam[];
+  primaryExam: Exam;
+  hallSubjects: string[];
   periodSubjects: string[];
+}
+
+export function getHallAssignedLevel(hall?: Pick<Hall, 'assignedLevel'> | null): HallAssignedLevel {
+  const lvl = hall?.assignedLevel;
+  if (
+    lvl === 'first' ||
+    lvl === 'second' ||
+    lvl === 'first_second' ||
+    lvl === 'third' ||
+    lvl === 'excluded' ||
+    lvl === 'all'
+  ) {
+    return lvl;
+  }
+  return 'all';
+}
+
+export function getHallLevelLabel(level: HallAssignedLevel): string {
+  switch (level) {
+    case 'first':
+      return 'السنة الأولى (1ثا)';
+    case 'second':
+      return 'السنة الثانية (2ثا)';
+    case 'first_second':
+      return 'الأولى والثانية معاً (1و2ثا)';
+    case 'third':
+      return 'السنة الثالثة (3ثا)';
+    case 'excluded':
+      return 'مستبعدة (لا تجرى فيها امتحانات)';
+    default:
+      return 'مشتركة (جميع المستويات)';
+  }
+}
+
+export function getHallLevelShortTag(level: HallAssignedLevel): string {
+  switch (level) {
+    case 'first':
+      return '1ثا';
+    case 'second':
+      return '2ثا';
+    case 'first_second':
+      return '1و2ثا';
+    case 'third':
+      return '3ثا';
+    case 'excluded':
+      return 'مستبعدة';
+    default:
+      return 'مشتركة';
+  }
+}
+
+function getExamLevelTag(ex: Exam): 'first' | 'second' | 'third' | 'first_second' | 'all' {
+  if (ex.targetLevel === 'first' || ex.targetLevel === 'second' || ex.targetLevel === 'third') {
+    return ex.targetLevel;
+  }
+  const streamStr = normalizeArabic(ex.stream || '');
+  if (streamStr.includes('جميع المستويات') || streamStr.includes('كل المستويات') || streamStr.includes('شامل')) {
+    return 'all';
+  }
+  if (ex.targetLevel === 'first_second') return 'first_second';
+  if (streamStr.includes('ثالثه') || streamStr.includes('بكالوريا') || streamStr.includes('3ثا')) return 'third';
+  if (streamStr.includes('ثانيه') || streamStr.includes('2ثا')) return 'second';
+  if (streamStr.includes('اولي') || streamStr.includes('جذع') || streamStr.includes('1ثا')) return 'first';
+  return 'first_second';
+}
+
+export function doesHallMatchExam(hall: Pick<Hall, 'assignedLevel'>, ex: Exam): boolean {
+  const hLvl = getHallAssignedLevel(hall);
+  if (hLvl === 'excluded') return false;
+  if (hLvl === 'all') return true;
+  const eLvl = getExamLevelTag(ex);
+  if (eLvl === 'all') return true;
+  if (hLvl === 'first_second') {
+    return eLvl === 'first' || eLvl === 'second' || eLvl === 'first_second';
+  }
+  if (eLvl === 'first_second') return hLvl === 'first' || hLvl === 'second';
+  return hLvl === eLvl;
+}
+
+export function doesHallMatchSession(
+  hall: Pick<Hall, 'assignedLevel'>,
+  session: 'all' | 'first_second' | 'first' | 'second' | 'third'
+): boolean {
+  const hLvl = getHallAssignedLevel(hall);
+  if (hLvl === 'excluded') return false;
+  if (session === 'all') return true;
+  if (hLvl === 'all') return true;
+  if (hLvl === 'first_second') {
+    return session === 'first_second' || session === 'first' || session === 'second';
+  }
+  if (session === 'first_second') return hLvl === 'first' || hLvl === 'second';
+  return hLvl === session;
+}
+
+export function doesHallMatchGenerationLevels(
+  hall: Pick<Hall, 'assignedLevel'>,
+  levels: Array<'first' | 'second' | 'third'>
+): boolean {
+  const hLvl = getHallAssignedLevel(hall);
+  if (hLvl === 'excluded') return false;
+  if (hLvl === 'all') return levels.length > 0;
+  if (hLvl === 'first_second') return levels.includes('first') || levels.includes('second');
+  return levels.includes(hLvl);
+}
+
+function doesGroupMatchExam(group: ExamGroup, ex: Exam): boolean {
+  const gLvl = String(group.level || '').toLowerCase();
+  const eLvl = getExamLevelTag(ex);
+
+  const levelMatch =
+    eLvl === 'all'
+      ? true
+      : eLvl === 'first_second'
+      ? gLvl === 'first' || gLvl === 'second'
+      : gLvl === eLvl;
+
+  if (!levelMatch) return false;
+
+  const exStream = normalizeArabic(ex.stream || '');
+  const gStream = normalizeArabic(group.stream || '');
+  if (
+    !exStream ||
+    exStream.includes('جميع الشعب') ||
+    exStream.includes('كل الشعب') ||
+    exStream.includes('جميع المستويات') ||
+    exStream.includes('كل المستويات')
+  ) {
+    return true;
+  }
+  if (!gStream) return true;
+  if (exStream.includes(gStream) || gStream.includes(exStream)) return true;
+
+  // Handle common short names (علوم / اداب / تقني / تسيير / لغات)
+  const keywords = ['علوم', 'اداب', 'تقني', 'تسيير', 'لغات', 'رياضيات'];
+  for (const kw of keywords) {
+    if (exStream.includes(kw) && gStream.includes(kw)) return true;
+  }
+
+  return false;
+}
+
+export function isTeacherAbsentForSlot(
+  teacher: Pick<Teacher, 'availabilityExceptions'>,
+  date: string,
+  period: 'morning' | 'afternoon'
+): boolean {
+  const list = teacher.availabilityExceptions;
+  if (!Array.isArray(list) || list.length === 0) return false;
+
+  const normDate = String(date || '').trim();
+  const periodVariants =
+    period === 'morning'
+      ? new Set(['morning', 'صباح', 'صباحا', 'صباحاً', 'صباحي', 'صباحية'])
+      : new Set(['afternoon', 'مساء', 'مساءا', 'مساءً', 'مسائي', 'مسائية']);
+
+  for (const rawEx of list) {
+    const ex = String(rawEx || '').trim().toLowerCase();
+    if (!ex) continue;
+    if (ex === normDate) return true;
+    if (ex.startsWith(normDate)) {
+      const rest = ex
+        .slice(normDate.length)
+        .replace(/^[\s\-_:]+/, '')
+        .trim();
+      if (!rest || periodVariants.has(rest) || periodVariants.has(normalizeArabic(rest))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function generateAssignments(
@@ -83,39 +380,84 @@ export function generateAssignments(
   const {
     proctorsPerHall = 2,
     reserveProctorsPerPeriod = 1,
-    maxOnePerDay = false,
+    maxOnePerDay = true,
     avoidSpecialty = true,
     exemptOnOwnSubjectDay = true,
-    separateLevelTimings = false,
+    oneDayOff = true,
+    examGroups = [],
   } = options;
 
-  const activeTeachers = teachers.filter(t => !t.isExempt);
+  const activeTeachers = teachers.filter(t => !t.isExempt && t.id);
 
-  if (activeTeachers.length === 0 || exams.length === 0 || halls.length === 0) {
-    const zeroStats: Record<string, number> = {};
-    teachers.forEach(t => { if (t.id) zeroStats[t.id] = 0; });
-    return { assignments: [], stats: zeroStats };
+  // Deduplicate halls while preserving order
+  const uniqueHalls: Hall[] = [];
+  const seenHallIds = new Set<string>();
+  for (const h of halls) {
+    const hid = String(h.id || '');
+    if (!hid || seenHallIds.has(hid)) continue;
+    seenHallIds.add(hid);
+    uniqueHalls.push(h);
   }
 
-  // 1. Construct discrete DutyPositions per period (and per time slot when level timings are separated)
-  const dutyPositions: DutyPosition[] = [];
+  if (activeTeachers.length === 0 || exams.length === 0 || uniqueHalls.length === 0) {
+    const zeroStats: Record<string, number> = {};
+    teachers.forEach(t => {
+      if (t.id) zeroStats[String(t.id)] = 0;
+    });
+    return {
+      assignments: [],
+      stats: zeroStats,
+      compliance: {
+        totalPositions: 0,
+        assignedPositions: 0,
+        uncoveredPositions: 0,
+        absenceViolations: 0,
+        conflictViolations: 0,
+        specialtyViolations: 0,
+        ownSubjectPeriodViolations: 0,
+        maxOnePerDayViolations: 0,
+        oneDayOffViolations: 0,
+        minDuties: 0,
+        maxDuties: 0,
+        isFullyCompliant: true,
+      },
+    };
+  }
 
-  // Group exams by period key
+  // Group exam groups by hallId for accurate exam matching per hall
+  const groupsByHallId = new Map<string, ExamGroup[]>();
+  examGroups.forEach(g => {
+    const hid = String(g.hallId || '');
+    if (!hid) return;
+    if (!groupsByHallId.has(hid)) groupsByHallId.set(hid, []);
+    groupsByHallId.get(hid)!.push(g);
+  });
+
+  // 1. Construct discrete DutyPositions across ALL distinct time slots and ALL halls without exception
+  const dutyPositions: DutyPosition[] = [];
   const periodsMap = new Map<string, Exam[]>();
+
   exams.forEach(ex => {
-    const timeKey = separateLevelTimings ? (compactTimeKey(ex.timeRange) || 'default') : 'unified';
+    const timeKey = compactTimeKey(ex.timeRange) || 'default';
     const key = `${ex.date}::${ex.period}::${timeKey}`;
     if (!periodsMap.has(key)) periodsMap.set(key, []);
     periodsMap.get(key)!.push(ex);
   });
 
-  // Sort period keys chronologically
   const sortedPeriodKeys = Array.from(periodsMap.keys()).sort((a, b) => {
     const [dateA, periodA, timeA = ''] = a.split('::');
     const [dateB, periodB, timeB = ''] = b.split('::');
     const dComp = dateA.localeCompare(dateB);
     if (dComp !== 0) return dComp;
     if (periodA !== periodB) return periodA === 'morning' ? -1 : 1;
+
+    const exA = periodsMap.get(a)?.[0];
+    const exB = periodsMap.get(b)?.[0];
+    const parsedA = parseTimeRangeToMinutes(exA?.timeRange);
+    const parsedB = parseTimeRangeToMinutes(exB?.timeRange);
+    if (parsedA && parsedB && parsedA.start !== parsedB.start) {
+      return parsedA.start - parsedB.start;
+    }
     return timeA.localeCompare(timeB);
   });
 
@@ -127,98 +469,91 @@ export function generateAssignments(
 
     const examDate = periodExams[0].date;
     const examPeriod = periodExams[0].period;
-    const periodSubjects = periodExams.map(e => e.subject);
+    const periodSubjects = Array.from(new Set(periodExams.map(e => e.subject).filter(Boolean)));
     const representativeExam = periodExams[0];
-    const effectiveTimeRange = separateLevelTimings ? representativeExam.timeRange : undefined;
+    const effectiveTimeRange = representativeExam.timeRange;
 
-    // Identify merged exam groups
-    const isEngSubject = (sub: string) => isSameSubject('هندسة', sub) || sub.includes('هندسة');
+    const isEngSubject = (sub: string) =>
+      sub.includes('هندسة') || isSameSubject('هندسة مدنية', sub) || isSameSubject('هندسة كهربائية', sub);
     const isLangSubject = (sub: string) =>
       sub.includes('ألمانية') || sub.includes('إسبانية') || sub.includes('إيطالية') || sub.includes('لغات أجنبية');
 
-    const engExams = periodExams.filter(e => isEngSubject(e.subject));
-    const langExams = periodExams.filter(e => isLangSubject(e.subject));
-    const normalExams = periodExams.filter(e => !isEngSubject(e.subject) && !isLangSubject(e.subject));
-
-    let currentHallIdx = 0;
-    const resolveHallProctorCount = (hall: Hall | undefined, fallbackCount: number): number => {
-      const custom = Number(hall?.proctorsCount);
-      return Number.isFinite(custom) && custom >= 1 ? custom : fallbackCount;
-    };
-
-    // A. Merged Engineering Duty Positions (All merged engineering exams in 1 hall)
-    if (engExams.length > 0) {
-      const mainEng = engExams[0];
-      const targetHall = halls[currentHallIdx % halls.length] || halls[0];
-      const countProctors = resolveHallProctorCount(targetHall, mainEng.proctorsPerHall || proctorsPerHall);
-      currentHallIdx++;
-      const duration = Math.max(...engExams.map(e => e.duration || 2));
-
-      for (let p = 0; p < countProctors; p++) {
-        dutyPositions.push({
-          id: `pos_${positionCounter++}`,
-          date: examDate,
-          period: examPeriod,
-          timeRange: effectiveTimeRange,
-          duration,
-          hallId: targetHall.id!,
-          targetExams: engExams,
-          periodSubjects
-        });
+    // Only schedule halls whose assignedLevel is active for this slot (or holding merged groups matching this slot), never 'excluded'
+    const activeHallsForSlot = uniqueHalls.filter(hall => {
+      if (getHallAssignedLevel(hall) === 'excluded') return false;
+      const hallGroups = groupsByHallId.get(String(hall.id!)) || [];
+      if (hallGroups.length > 0) {
+        return periodExams.some(ex => doesHallMatchExam(hall, ex) || hallGroups.some(g => doesGroupMatchExam(g, ex)));
       }
-    }
+      return periodExams.some(ex => doesHallMatchExam(hall, ex));
+    });
+    if (activeHallsForSlot.length === 0) continue;
 
-    // B. Merged Foreign Languages Duty Positions (All merged language exams in 1 hall)
-    if (langExams.length > 0) {
-      const mainLang = langExams[0];
-      const targetHall = halls[currentHallIdx % halls.length] || halls[0];
-      const countProctors = resolveHallProctorCount(targetHall, mainLang.proctorsPerHall || proctorsPerHall);
-      currentHallIdx++;
-      const duration = Math.max(...langExams.map(e => e.duration || 2));
+    let usedMergedEng = false;
+    let usedMergedLang = false;
+    let normalRoundRobinIdx = 0;
 
-      for (let p = 0; p < countProctors; p++) {
-        dutyPositions.push({
-          id: `pos_${positionCounter++}`,
-          date: examDate,
-          period: examPeriod,
-          timeRange: effectiveTimeRange,
-          duration,
-          hallId: targetHall.id!,
-          targetExams: langExams,
-          periodSubjects
-        });
+    // Cover EVERY active level-matched hall in this time slot without exception
+    activeHallsForSlot.forEach((hall, hallIdx) => {
+      const hid = String(hall.id!);
+      const hallGroups = groupsByHallId.get(hid) || [];
+      const hallMatchingExams = periodExams.filter(
+        ex => doesHallMatchExam(hall, ex) || (hallGroups.length > 0 && hallGroups.some(g => doesGroupMatchExam(g, ex)))
+      );
+
+      let targetExams: Exam[] = [];
+      if (hallGroups.length > 0) {
+        targetExams = hallMatchingExams.filter(ex => hallGroups.some(g => doesGroupMatchExam(g, ex)));
       }
-    }
 
-    // C. Normal Exams Duty Positions
-    normalExams.forEach(ex => {
-      const numHalls = ex.hallCount || 1;
-      const defaultNumProctors = ex.proctorsPerHall || proctorsPerHall;
-      const duration = ex.duration || 2;
+      if (targetExams.length === 0) {
+        const engExams = hallMatchingExams.filter(e => isEngSubject(e.subject));
+        const langExams = hallMatchingExams.filter(e => isLangSubject(e.subject));
+        const normalExams = hallMatchingExams.filter(e => !isEngSubject(e.subject) && !isLangSubject(e.subject));
 
-      for (let h = 0; h < numHalls; h++) {
-        const targetHall = halls[currentHallIdx % halls.length] || halls[0];
-        const numProctors = resolveHallProctorCount(targetHall, defaultNumProctors);
-        currentHallIdx++;
-
-        for (let p = 0; p < numProctors; p++) {
-          dutyPositions.push({
-            id: `pos_${positionCounter++}`,
-            date: examDate,
-            period: examPeriod,
-            timeRange: effectiveTimeRange,
-            duration,
-            hallId: targetHall.id!,
-            targetExams: [ex],
-            periodSubjects
-          });
+        if (engExams.length > 0 && !usedMergedEng) {
+          targetExams = engExams;
+          usedMergedEng = true;
+        } else if (langExams.length > 0 && !usedMergedLang) {
+          targetExams = langExams;
+          usedMergedLang = true;
+        } else if (normalExams.length > 0) {
+          targetExams = [normalExams[normalRoundRobinIdx % normalExams.length]];
+          normalRoundRobinIdx++;
+        } else {
+          targetExams = [hallMatchingExams[hallIdx % hallMatchingExams.length]];
         }
+      }
+
+      const primaryExam = targetExams[0];
+      const hallSubjects = Array.from(new Set(targetExams.map(e => e.subject).filter(Boolean)));
+      const duration = Math.max(...targetExams.map(e => Number(e.duration) || 2));
+
+      // Respect per-hall proctorsCount override (e.g. 1 proctor exceptional case), otherwise global rule
+      const customProctors = Number(hall.proctorsCount);
+      const numProctors =
+        Number.isFinite(customProctors) && customProctors >= 1
+          ? customProctors
+          : Math.max(1, proctorsPerHall);
+
+      for (let p = 0; p < numProctors; p++) {
+        dutyPositions.push({
+          id: `pos_${positionCounter++}`,
+          date: examDate,
+          period: examPeriod,
+          timeRange: effectiveTimeRange,
+          duration,
+          hallId: hid,
+          primaryExam,
+          hallSubjects,
+          periodSubjects,
+        });
       }
     });
 
-    // D. Reserve Duty Positions (حراس الاحتياط)
-    const reserveNeeded = reserveProctorsPerPeriod || 0;
-    const maxDurationInPeriod = Math.max(...periodExams.map(e => e.duration || 2));
+    // Reserve Duty Positions (حراس الاحتياط) for this time slot
+    const reserveNeeded = Math.max(0, reserveProctorsPerPeriod || 0);
+    const maxDurationInPeriod = Math.max(...periodExams.map(e => Number(e.duration) || 2));
     for (let r = 0; r < reserveNeeded; r++) {
       dutyPositions.push({
         id: `pos_${positionCounter++}`,
@@ -227,299 +562,609 @@ export function generateAssignments(
         timeRange: effectiveTimeRange,
         duration: maxDurationInPeriod,
         hallId: 'reserve',
-        targetExams: [representativeExam],
-        periodSubjects
+        primaryExam: representativeExam,
+        hallSubjects: [],
+        periodSubjects,
       });
     }
   }
 
-  // 2. Greedy Initial Allocation prioritizing Teachers with Least Assigned Hours
-  const assignedDutySlots = new Map<string, string>(); // positionId -> teacherId
-  const teacherHours: Record<string, number> = {};
-  const teacherSessions: Record<string, number> = {};
-  const teacherAssignedPositions: Record<string, DutyPosition[]> = {};
-  const teacherAssignedDates: Record<string, Set<string>> = {};
+  // Distinct sorted exam dates for oneDayOff logic
+  const allDates = Array.from(new Set(dutyPositions.map(p => p.date))).sort();
 
-  activeTeachers.forEach(t => {
-    teacherHours[t.id!] = 0;
-    teacherSessions[t.id!] = 0;
-    teacherAssignedPositions[t.id!] = [];
-    teacherAssignedDates[t.id!] = new Set();
+  // Special constraint: Teacher Belhia Yacine gets Sunday or Thursday off
+  const belhiaTeacher = activeTeachers.find(t => isBelhiaYacine(t.name));
+  let belhiaDesignatedRestDate: string | null = null;
+  if (belhiaTeacher && allDates.length > 0) {
+    const sunDate = allDates.find(d => getArabicDayName(d) === 'الأحد');
+    const thurDate = allDates.find(d => getArabicDayName(d) === 'الخميس');
+    belhiaDesignatedRestDate = thurDate || sunDate || null;
+  }
+
+  // Shuffle teacher order once for fair tie-breaking, then assign rotating rest days
+  const shuffledTeachers = [...activeTeachers];
+  for (let i = shuffledTeachers.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffledTeachers[i], shuffledTeachers[j]] = [shuffledTeachers[j], shuffledTeachers[i]];
+  }
+
+  const preferredRestDay = new Map<string, string>();
+  if (oneDayOff && allDates.length >= 2) {
+    shuffledTeachers.forEach((t, idx) => {
+      if (belhiaTeacher && String(t.id!) === String(belhiaTeacher.id) && belhiaDesignatedRestDate) {
+        preferredRestDay.set(String(t.id!), belhiaDesignatedRestDate);
+      } else {
+        preferredRestDay.set(String(t.id!), allDates[idx % allDates.length]);
+      }
+    });
+  }
+
+  // Live assignment state tracking
+  const posById = new Map<string, DutyPosition>();
+  dutyPositions.forEach(p => posById.set(p.id, p));
+
+  const assignedTeacher = new Map<string, string>(); // positionId -> teacherId
+  const teacherPositions = new Map<string, DutyPosition[]>();
+  const teacherCount = new Map<string, number>();
+  const teacherHours = new Map<string, number>();
+
+  shuffledTeachers.forEach(t => {
+    const tId = String(t.id!);
+    teacherPositions.set(tId, []);
+    teacherCount.set(tId, 0);
+    teacherHours.set(tId, 0);
   });
 
+  const teacherById = new Map<string, Teacher>();
+  shuffledTeachers.forEach(t => teacherById.set(String(t.id!), t));
+
   const positionsOverlap = (p1: DutyPosition, p2: DutyPosition): boolean => {
-    if (p1.date !== p2.date || p1.period !== p2.period) return false;
-    if (!separateLevelTimings) return true;
-    return doTimeRangesOverlap(p1.timeRange, p2.timeRange);
+    if (p1.date !== p2.date) return false;
+    if (p1.timeRange && p2.timeRange) {
+      return doTimeRangesOverlap(p1.timeRange, p2.timeRange);
+    }
+    return p1.period === p2.period;
   };
 
-  const hasTeacherConflict = (teacherId: string, targetPos: DutyPosition): boolean => {
-    const existing = teacherAssignedPositions[teacherId] || [];
-    return existing.some(ep => positionsOverlap(ep, targetPos));
+  const hasTeacherConflict = (tId: string, pos: DutyPosition, ignorePosId?: string): boolean => {
+    const list = teacherPositions.get(tId) || [];
+    return list.some(ep => ep.id !== ignorePosId && positionsOverlap(ep, pos));
   };
 
-  // Candidate eligibility checker
-  const isCandidateEligible = (
+  const isTeacherAbsent = (teacher: Teacher, pos: DutyPosition): boolean => {
+    if (belhiaTeacher && String(teacher.id!) === String(belhiaTeacher.id) && belhiaDesignatedRestDate) {
+      if (pos.date === belhiaDesignatedRestDate) {
+        return true;
+      }
+    }
+    return isTeacherAbsentForSlot(teacher, pos.date, pos.period);
+  };
+
+  const violatesOwnSubjectPeriod = (teacher: Teacher, pos: DutyPosition): boolean => {
+    if (!exemptOnOwnSubjectDay) return false;
+    return pos.periodSubjects.some(sub => isSameSubject(teacher.specialty, sub));
+  };
+
+  const violatesHallSpecialty = (teacher: Teacher, pos: DutyPosition): boolean => {
+    if (!avoidSpecialty || pos.hallId === 'reserve') return false;
+    return pos.hallSubjects.some(sub => isSameSubject(teacher.specialty, sub));
+  };
+
+  const violatesSpecialty = (teacher: Teacher, pos: DutyPosition): boolean => {
+    return violatesOwnSubjectPeriod(teacher, pos) || violatesHallSpecialty(teacher, pos);
+  };
+
+  const violatesMaxOnePerDay = (tId: string, pos: DutyPosition, ignorePosId?: string): boolean => {
+    if (!maxOnePerDay) return false;
+    const list = teacherPositions.get(tId) || [];
+    return list.some(ep => ep.id !== ignorePosId && ep.date === pos.date);
+  };
+
+  const violatesOneDayOff = (
+    tId: string,
+    pos: DutyPosition,
+    strictPreferredDay: boolean,
+    ignorePosId?: string
+  ): boolean => {
+    if (!oneDayOff || allDates.length < 2) return false;
+    if (strictPreferredDay && preferredRestDay.get(tId) === pos.date) {
+      return true;
+    }
+    const list = teacherPositions.get(tId) || [];
+    const datesUsed = new Set<string>();
+    for (const ep of list) {
+      if (ep.id !== ignorePosId) datesUsed.add(ep.date);
+    }
+    datesUsed.add(pos.date);
+    return datesUsed.size >= allDates.length;
+  };
+
+  // Tier scale:
+  // 1 = Strictest (all rules including rotating rest day)
+  // 2 = All rules (keeps >=1 day off anywhere, maxOnePerDay, specialty/own-subject)
+  // 3 = Relaxes oneDayOff (keeps maxOnePerDay, specialty/own-subject)
+  // 4 = Relaxes maxOnePerDay (keeps specialty/own-subject)
+  // 5 = Relaxes specialty (hard invariants only: no time overlap, not absent)
+  const isEligibleAtTier = (
     teacher: Teacher,
     pos: DutyPosition,
-    respectMaxOnePerDay: boolean
-  ) => {
-    const tId = teacher.id!;
-    const periodKey = `${pos.date}-${pos.period}`;
+    tier: 1 | 2 | 3 | 4 | 5,
+    ignorePosId?: string
+  ): boolean => {
+    const tId = String(teacher.id!);
+    if (hasTeacherConflict(tId, pos, ignorePosId)) return false;
+    if (isTeacherAbsent(teacher, pos)) return false;
 
-    // 1. Already assigned in overlapping slot
-    if (hasTeacherConflict(tId, pos)) return false;
-
-    // 2. Availability exception
-    if (teacher.availabilityExceptions?.includes(periodKey)) return false;
-
-    // 3. Specialty avoidance & own subject exemption
-    if (
-      (avoidSpecialty || exemptOnOwnSubjectDay) &&
-      pos.periodSubjects.some(sub => isSameSubject(teacher.specialty, sub))
-    ) {
-      return false;
-    }
-
-    // 4. Max 1 period per day constraint
-    if (respectMaxOnePerDay && maxOnePerDay && teacherAssignedDates[tId]?.has(pos.date)) {
-      return false;
-    }
+    if (tier <= 4 && violatesSpecialty(teacher, pos)) return false;
+    if (tier <= 3 && violatesMaxOnePerDay(tId, pos, ignorePosId)) return false;
+    if (tier <= 2 && violatesOneDayOff(tId, pos, tier === 1, ignorePosId)) return false;
 
     return true;
   };
 
-  // Perform greedy assignment for each duty position
-  dutyPositions.forEach(pos => {
-    // Attempt 1: Strict rules (with maxOnePerDay)
-    let candidates = activeTeachers.filter(t => isCandidateEligible(t, pos, true));
+  const assignPosition = (pos: DutyPosition, tId: string) => {
+    assignedTeacher.set(pos.id, tId);
+    teacherPositions.get(tId)!.push(pos);
+    teacherCount.set(tId, (teacherCount.get(tId) || 0) + 1);
+    teacherHours.set(tId, (teacherHours.get(tId) || 0) + pos.duration);
+  };
 
-    // Attempt 2: Relax maxOnePerDay if not enough candidates
-    if (candidates.length === 0 && maxOnePerDay) {
-      candidates = activeTeachers.filter(t => isCandidateEligible(t, pos, false));
-    }
+  const unassignPosition = (pos: DutyPosition, tId: string) => {
+    assignedTeacher.delete(pos.id);
+    const list = teacherPositions.get(tId)!;
+    const idx = list.findIndex(p => p.id === pos.id);
+    if (idx > -1) list.splice(idx, 1);
+    teacherCount.set(tId, Math.max(0, (teacherCount.get(tId) || 0) - 1));
+    teacherHours.set(tId, Math.max(0, (teacherHours.get(tId) || 0) - pos.duration));
+  };
 
-    // Fallback: If still no candidates due to specialty exemption, relax specialty check
-    if (candidates.length === 0) {
-      candidates = activeTeachers.filter(t => {
-        const periodKey = `${pos.date}-${pos.period}`;
-        return !hasTeacherConflict(t.id!, pos) && !t.availabilityExceptions?.includes(periodKey);
-      });
-    }
+  const movePosition = (pos: DutyPosition, fromId: string, toId: string) => {
+    unassignPosition(pos, fromId);
+    assignPosition(pos, toId);
+  };
 
-    if (candidates.length === 0) return;
-
-    // Shuffle to break ties randomly
-    for (let i = candidates.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-    }
-
-    // SORT BY LEAST HOURS FIRST, THEN LEAST SESSIONS FIRST!
-    candidates.sort((a, b) => {
-      const hA = teacherHours[a.id!] || 0;
-      const hB = teacherHours[b.id!] || 0;
-      if (hA !== hB) return hA - hB;
-
-      const sA = teacherSessions[a.id!] || 0;
-      const sB = teacherSessions[b.id!] || 0;
-      return sA - sB;
-    });
-
-    const chosen = candidates[0];
-    const tId = chosen.id!;
-
-    assignedDutySlots.set(pos.id, tId);
-    teacherHours[tId] = (teacherHours[tId] || 0) + pos.duration;
-    teacherSessions[tId] = (teacherSessions[tId] || 0) + 1;
-    teacherAssignedPositions[tId].push(pos);
-    teacherAssignedDates[tId].add(pos.date);
+  // Pre-sort duty positions by hardest-to-fill first within tier-1 availability count,
+  // preserving chronological order as tie-breaker so constrained hall/subject slots get priority.
+  const orderedPositionsForGreedy = [...dutyPositions].sort((a, b) => {
+    const tier1CountA = shuffledTeachers.reduce(
+      (acc, t) => acc + (!isTeacherAbsent(t, a) && !violatesSpecialty(t, a) ? 1 : 0),
+      0
+    );
+    const tier1CountB = shuffledTeachers.reduce(
+      (acc, t) => acc + (!isTeacherAbsent(t, b) && !violatesSpecialty(t, b) ? 1 : 0),
+      0
+    );
+    if (tier1CountA !== tier1CountB) return tier1CountA - tier1CountB;
+    const isResA = a.hallId === 'reserve' ? 1 : 0;
+    const isResB = b.hallId === 'reserve' ? 1 : 0;
+    return isResA - isResB;
   });
 
-  // 3. ULTRA EQUALIZATION PASS: Guarantee 100% IDENTICAL hours / sessions across all teachers
-  let passesLeft = 300;
-  let improved = true;
+  // 2. Phase 1: Tiered Greedy Initial Allocation prioritizing Least Duties, then Least Hours
+  for (const pos of orderedPositionsForGreedy) {
+    let candidates: Teacher[] = [];
+    for (const tier of [1, 2, 3, 4, 5] as const) {
+      candidates = shuffledTeachers.filter(t => isEligibleAtTier(t, pos, tier));
+      if (candidates.length > 0) break;
+    }
 
-  while (improved && passesLeft > 0) {
-    improved = false;
-    passesLeft--;
+    if (candidates.length === 0) continue;
 
-    // Recalculate exact teacher hours & sessions from assignedDutySlots
-    const curHours: Record<string, number> = {};
-    const curSessions: Record<string, number> = {};
-    activeTeachers.forEach(t => {
-      curHours[t.id!] = 0;
-      curSessions[t.id!] = 0;
+    candidates.sort((a, b) => {
+      const idA = String(a.id!);
+      const idB = String(b.id!);
+      const cA = teacherCount.get(idA) || 0;
+      const cB = teacherCount.get(idB) || 0;
+      if (cA !== cB) return cA - cB;
+
+      const hA = teacherHours.get(idA) || 0;
+      const hB = teacherHours.get(idB) || 0;
+      return hA - hB;
     });
 
-    assignedDutySlots.forEach((tId, posId) => {
-      const pos = dutyPositions.find(p => p.id === posId);
-      if (pos) {
-        curHours[tId] = (curHours[tId] || 0) + pos.duration;
-        curSessions[tId] = (curSessions[tId] || 0) + 1;
+    assignPosition(pos, String(candidates[0].id!));
+  }
+
+  // 3. Phase 2: Exact Constraint-Aware Equalization Pass
+  // Strictly minimizes maxCount - minCount (target <= 1, and 0 when divisible) AND balances hours.
+  // CRITICAL RULE PROTECTION: Never relax oneDayOff (tier 3), maxOnePerDay (tier 4), or specialty (tier 5)
+  // unless closing a true duty-count imbalance (cD - cR >= 2)! Pure hour adjustments ONLY run at tier <= 2.
+  const maxPasses = Math.max(4000, dutyPositions.length * 8);
+  const teacherIds = shuffledTeachers.map(t => String(t.id!));
+
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let minCount = Infinity;
+    let maxCount = -1;
+    let minHours = Infinity;
+    let maxHours = -1;
+
+    for (const tId of teacherIds) {
+      const c = teacherCount.get(tId) || 0;
+      const h = teacherHours.get(tId) || 0;
+      if (c < minCount) minCount = c;
+      if (c > maxCount) maxCount = c;
+      if (h < minHours) minHours = h;
+      if (h > maxHours) maxHours = h;
+    }
+
+    if (maxCount - minCount === 0 && maxHours - minHours <= 1) {
+      break;
+    }
+
+    const donors = [...teacherIds].sort((a, b) => {
+      const cDiff = (teacherCount.get(b) || 0) - (teacherCount.get(a) || 0);
+      if (cDiff !== 0) return cDiff;
+      return (teacherHours.get(b) || 0) - (teacherHours.get(a) || 0);
+    });
+
+    const receivers = [...teacherIds].sort((a, b) => {
+      const cDiff = (teacherCount.get(a) || 0) - (teacherCount.get(b) || 0);
+      if (cDiff !== 0) return cDiff;
+      return (teacherHours.get(a) || 0) - (teacherHours.get(b) || 0);
+    });
+
+    let improved = false;
+
+    const shouldAttemptDirectTransfer = (
+      dId: string,
+      rId: string,
+      posDuration: number,
+      countGapOnly: boolean
+    ): boolean => {
+      const cD = teacherCount.get(dId) || 0;
+      const cR = teacherCount.get(rId) || 0;
+      if (cD >= cR + 2) return true;
+      if (!countGapOnly && cD === cR + 1) {
+        const hD = teacherHours.get(dId) || 0;
+        const hR = teacherHours.get(rId) || 0;
+        return hD - hR > posDuration;
       }
-    });
-
-    // Check difference in total hours
-    let maxH = -1;
-    let minH = Infinity;
-
-    activeTeachers.forEach(t => {
-      const h = curHours[t.id!] || 0;
-      if (h > maxH) maxH = h;
-      if (h < minH) minH = h;
-    });
-
-    // If maxH - minH <= 1, we are at mathematical perfection!
-    if (maxH - minH <= 1) break;
-
-    const overworked = activeTeachers.filter(t => curHours[t.id!] === maxH);
-    const underworked = activeTeachers.filter(t => curHours[t.id!] === minH);
-
-    if (overworked.length === 0 || underworked.length === 0) break;
-
-    let swapDone = false;
-
-    const isBusyInPosition = (teacherId: string, targetPos: DutyPosition): boolean => {
-      return Array.from(assignedDutySlots.entries()).some(([pId, assignedId]) => {
-        if (assignedId !== teacherId) return false;
-        const p = dutyPositions.find(dp => dp.id === pId);
-        return p ? positionsOverlap(p, targetPos) : false;
-      });
+      return false;
     };
 
-    // Direct Transfer Pass (from Overworked to Underworked)
-    for (const overT of overworked) {
-      if (swapDone) break;
+    const tryDirectTransferAtTier = (tier: 1 | 2 | 3 | 4 | 5, countGapOnly: boolean): boolean => {
+      for (const dId of donors) {
+        const cD = teacherCount.get(dId) || 0;
+        if (cD <= minCount + (countGapOnly ? 1 : 0)) break;
+        const dPositions = [...(teacherPositions.get(dId) || [])];
 
-      // Find duty positions assigned to overT
-      const overTPositions = dutyPositions.filter(p => assignedDutySlots.get(p.id) === overT.id!);
+        for (const rId of receivers) {
+          if (rId === dId) continue;
+          const cR = teacherCount.get(rId) || 0;
+          if (countGapOnly && cD - cR < 2) break;
+          if (!countGapOnly && cD - cR < 1) break;
 
-      for (const pos of overTPositions) {
-        if (swapDone) break;
-        const periodKey = `${pos.date}-${pos.period}`;
-
-        for (const underT of underworked) {
-          const underId = underT.id!;
-
-          // Check if underT is free in this overlapping time slot
-          if (isBusyInPosition(underId, pos)) continue;
-
-          // Check availability exception
-          if (underT.availabilityExceptions?.includes(periodKey)) continue;
-
-          // Check specialty exemption if enabled
-          if (
-            (avoidSpecialty || exemptOnOwnSubjectDay) &&
-            pos.periodSubjects.some(sub => isSameSubject(underT.specialty, sub))
-          ) {
-            continue;
+          const receiver = teacherById.get(rId)!;
+          for (const pos of dPositions) {
+            if (!shouldAttemptDirectTransfer(dId, rId, pos.duration, countGapOnly)) continue;
+            if (isEligibleAtTier(receiver, pos, tier)) {
+              movePosition(pos, dId, rId);
+              return true;
+            }
           }
+        }
+      }
+      return false;
+    };
 
-          // Transfer slot
-          assignedDutySlots.set(pos.id, underId);
-          swapDone = true;
+    const tryTwoStepChainAtTier = (tier: 1 | 2 | 3 | 4 | 5, countGapOnly: boolean): boolean => {
+      for (const dId of donors) {
+        const cD = teacherCount.get(dId) || 0;
+        if (cD <= minCount + (countGapOnly ? 1 : 0)) break;
+        const dPositions = [...(teacherPositions.get(dId) || [])];
+
+        for (const rId of receivers) {
+          if (rId === dId) continue;
+          const cR = teacherCount.get(rId) || 0;
+          if (countGapOnly && cD - cR < 2) break;
+          if (!countGapOnly && cD - cR < 1) break;
+
+          const receiver = teacherById.get(rId)!;
+
+          for (const midId of teacherIds) {
+            if (midId === dId || midId === rId) continue;
+            const mid = teacherById.get(midId)!;
+            const midPositions = [...(teacherPositions.get(midId) || [])];
+
+            for (const posB of midPositions) {
+              if (!isEligibleAtTier(receiver, posB, tier)) continue;
+
+              for (const posA of dPositions) {
+                const netDurationDelta = posA.duration - posB.duration;
+                if (cD === cR + 1) {
+                  // Only swap for pure hours balancing if count stays balanced and hours strictly improve
+                  const hD = teacherHours.get(dId) || 0;
+                  const hR = teacherHours.get(rId) || 0;
+                  if (Math.abs(netDurationDelta) > 0 || hD - hR <= posA.duration) continue;
+                }
+                if (isEligibleAtTier(mid, posA, tier, posB.id)) {
+                  movePosition(posB, midId, rId);
+                  movePosition(posA, dId, midId);
+                  return true;
+                }
+              }
+            }
+          }
+        }
+      }
+      return false;
+    };
+
+    // Equal-count duration balancing (strictly at tier 2 so rules are NEVER broken for hours tweaks)
+    const tryDurationEqualizationSwap = (tier: 1 | 2): boolean => {
+      for (const dId of donors) {
+        const cD = teacherCount.get(dId) || 0;
+        const hD = teacherHours.get(dId) || 0;
+        if (hD <= minHours + 1) continue;
+        const donor = teacherById.get(dId)!;
+        const dPositions = [...(teacherPositions.get(dId) || [])];
+
+        for (const rId of receivers) {
+          if (rId === dId) continue;
+          const cR = teacherCount.get(rId) || 0;
+          const hR = teacherHours.get(rId) || 0;
+          if (cR !== cD || hD - hR < 2) continue;
+          const receiver = teacherById.get(rId)!;
+          const rPositions = [...(teacherPositions.get(rId) || [])];
+
+          for (const posD of dPositions) {
+            for (const posR of rPositions) {
+              const diff = posD.duration - posR.duration;
+              if (diff <= 0 || diff >= hD - hR) continue;
+              if (
+                isEligibleAtTier(receiver, posD, tier, posR.id) &&
+                isEligibleAtTier(donor, posR, tier, posD.id)
+              ) {
+                movePosition(posD, dId, rId);
+                movePosition(posR, rId, dId);
+                return true;
+              }
+            }
+          }
+        }
+      }
+      return false;
+    };
+
+    // 1) Strictly rule-compliant equalization first (tier 2)
+    if (tryDirectTransferAtTier(2, false) || tryTwoStepChainAtTier(2, false)) {
+      improved = true;
+    }
+
+    // 2) Only when a true duty-count gap >= 2 remains, progressively relax soft tiers (3 -> 4 -> 5)
+    //    strictly with countGapOnly=true so cD - cR === 1 never triggers rule violations
+    if (!improved && maxCount - minCount >= 2) {
+      for (const tier of [3, 4, 5] as const) {
+        if (tryDirectTransferAtTier(tier, true) || tryTwoStepChainAtTier(tier, true)) {
           improved = true;
           break;
         }
       }
     }
 
-    // 3-Way Cycle Swap Pass if direct transfer blocked by conflicts
-    if (!swapDone) {
-      for (const overT of overworked) {
-        if (swapDone) break;
-        const overTPositions = dutyPositions.filter(p => assignedDutySlots.get(p.id) === overT.id!);
-
-        for (const posA of overTPositions) {
-          if (swapDone) break;
-
-          // Find a neutral candidate (midT) who can take posA
-          for (const midT of activeTeachers) {
-            if (swapDone) break;
-            if (midT.id === overT.id || curHours[midT.id!] >= maxH) continue;
-            const midId = midT.id!;
-
-            if (isBusyInPosition(midId, posA)) continue;
-            if (midT.availabilityExceptions?.includes(`${posA.date}-${posA.period}`)) continue;
-
-            // Now see if underT can take any posB from midT
-            const midTPositions = dutyPositions.filter(p => assignedDutySlots.get(p.id) === midId);
-
-            for (const posB of midTPositions) {
-              if (swapDone) break;
-
-              for (const underT of underworked) {
-                const underId = underT.id!;
-                if (isBusyInPosition(underId, posB)) continue;
-                if (underT.availabilityExceptions?.includes(`${posB.date}-${posB.period}`)) continue;
-
-                // Perform 3-way swap: overT -> midT for posA, midT -> underT for posB
-                assignedDutySlots.set(posA.id, midId);
-                assignedDutySlots.set(posB.id, underId);
-                swapDone = true;
-                improved = true;
-                break;
-              }
-            }
-          }
-        }
+    // 3) Pure duration swap only at rule-strict tier 2
+    if (!improved && maxHours - minHours >= 2) {
+      if (tryDurationEqualizationSwap(2)) {
+        improved = true;
       }
     }
 
-    // Pass 3: Specialty Relaxation Pass for Absolute Mathematical Equality (if difference > 1)
-    if (!swapDone && (avoidSpecialty || exemptOnOwnSubjectDay)) {
-      for (const overT of overworked) {
-        if (swapDone) break;
-        const overTPositions = dutyPositions.filter(p => assignedDutySlots.get(p.id) === overT.id!);
-
-        for (const pos of overTPositions) {
-          if (swapDone) break;
-          const periodKey = `${pos.date}-${pos.period}`;
-
-          for (const underT of underworked) {
-            const underId = underT.id!;
-
-            // Check if underT is free in this overlapping time slot
-            if (isBusyInPosition(underId, pos)) continue;
-
-            // Check availability exception (Must NEVER breach explicitly marked absence)
-            if (underT.availabilityExceptions?.includes(periodKey)) continue;
-
-            // Relax specialty check to guarantee 100% equal distribution of hours
-            assignedDutySlots.set(pos.id, underId);
-            swapDone = true;
-            improved = true;
-            break;
-          }
-        }
-      }
+    if (!improved) {
+      break;
     }
   }
 
-  // 4. Construct final clean Assignment objects (1 per teacher per hall/reserve per period)
+  // 4. Phase 3: Dedicated Rule-Repair Swap & Move Pass
+  // Resolves any remaining avoidable specialty, maxOnePerDay, or oneDayOff violations
+  // introduced by greedy ordering or count-gap closing, while strictly preserving duty-count fairness (max - min <= 1).
+  const getTeacherPenaltyScore = (tId: string): number => {
+    const teacher = teacherById.get(tId)!;
+    const list = teacherPositions.get(tId) || [];
+    let score = 0;
+
+    const dateCounts = new Map<string, number>();
+    for (const pos of list) {
+      if (violatesOwnSubjectPeriod(teacher, pos)) score += 1000;
+      else if (violatesHallSpecialty(teacher, pos)) score += 500;
+      dateCounts.set(pos.date, (dateCounts.get(pos.date) || 0) + 1);
+    }
+
+    if (maxOnePerDay) {
+      dateCounts.forEach(cnt => {
+        if (cnt > 1) score += (cnt - 1) * 100;
+      });
+    }
+
+    if (oneDayOff && allDates.length >= 2 && dateCounts.size >= allDates.length) {
+      score += 10;
+    }
+
+    return score;
+  };
+
+  let curMinCount = Infinity;
+  let curMaxCount = 0;
+  for (const tId of teacherIds) {
+    const c = teacherCount.get(tId) || 0;
+    if (c < curMinCount) curMinCount = c;
+    if (c > curMaxCount) curMaxCount = c;
+  }
+
+  const maxRepairIterations = Math.max(500, dutyPositions.length * 4);
+  for (let iter = 0; iter < maxRepairIterations; iter++) {
+    let repaired = false;
+
+    for (const tA of teacherIds) {
+      const scoreA = getTeacherPenaltyScore(tA);
+      if (scoreA === 0) continue;
+
+      const teacherA = teacherById.get(tA)!;
+      const listA = [...(teacherPositions.get(tA) || [])];
+
+      // 4a. Try 1-to-1 position swap with another teacher tB (preserves ALL teacher duty counts identically)
+      for (const posA of listA) {
+        const posAViolates =
+          violatesSpecialty(teacherA, posA) ||
+          violatesMaxOnePerDay(tA, posA, posA.id) ||
+          (oneDayOff && allDates.length >= 2 && (teacherPositions.get(tA)?.length || 0) >= allDates.length);
+
+        if (!posAViolates) continue;
+
+        for (const tB of teacherIds) {
+          if (tB === tA) continue;
+          const teacherB = teacherById.get(tB)!;
+          if (isTeacherAbsent(teacherB, posA)) continue;
+
+          const scoreB = getTeacherPenaltyScore(tB);
+          const beforePairScore = scoreA + scoreB;
+          const listB = [...(teacherPositions.get(tB) || [])];
+
+          for (const posB of listB) {
+            if (hasTeacherConflict(tA, posB, posA.id) || isTeacherAbsent(teacherA, posB)) continue;
+            if (hasTeacherConflict(tB, posA, posB.id)) continue;
+
+            movePosition(posA, tA, tB);
+            movePosition(posB, tB, tA);
+            const afterPairScore = getTeacherPenaltyScore(tA) + getTeacherPenaltyScore(tB);
+
+            if (afterPairScore < beforePairScore) {
+              repaired = true;
+              break;
+            } else {
+              // Revert swap
+              movePosition(posB, tA, tB);
+              movePosition(posA, tB, tA);
+            }
+          }
+          if (repaired) break;
+        }
+        if (repaired) break;
+
+        // 4b. Direct move from tA -> tB ONLY if duty count stays strictly inside [curMinCount, curMaxCount]
+        const cA = teacherCount.get(tA) || 0;
+        if (cA - 1 >= curMinCount) {
+          for (const tB of teacherIds) {
+            if (tB === tA) continue;
+            const cB = teacherCount.get(tB) || 0;
+            if (cB + 1 > curMaxCount) continue;
+            if (cB + 1 - (cA - 1) >= 2) continue;
+
+            const teacherB = teacherById.get(tB)!;
+            if (hasTeacherConflict(tB, posA) || isTeacherAbsent(teacherB, posA)) continue;
+
+            const beforePairScore = scoreA + getTeacherPenaltyScore(tB);
+            movePosition(posA, tA, tB);
+            const afterPairScore = getTeacherPenaltyScore(tA) + getTeacherPenaltyScore(tB);
+
+            if (afterPairScore < beforePairScore) {
+              repaired = true;
+              break;
+            } else {
+              movePosition(posA, tB, tA);
+            }
+          }
+          if (repaired) break;
+        }
+      }
+
+      if (repaired) break;
+    }
+
+    if (!repaired) break;
+  }
+
+  // 5. Construct final clean Assignment objects + Compliance Audit
   const assignments: Omit<Assignment, 'id'>[] = [];
   const finalStats: Record<string, number> = {};
+  teachers.forEach(t => {
+    if (t.id) finalStats[String(t.id)] = 0;
+  });
 
-  teachers.forEach(t => (finalStats[t.id!] = 0));
+  assignedTeacher.forEach((tId, posId) => {
+    const pos = posById.get(posId);
+    if (!pos || !pos.primaryExam?.id) return;
 
-  assignedDutySlots.forEach((tId, posId) => {
-    const pos = dutyPositions.find(p => p.id === posId);
-    if (!pos) return;
-
-    // Push assignment for target exams
-    pos.targetExams.forEach(ex => {
-      assignments.push({
-        examId: ex.id!,
-        teacherId: tId,
-        hallId: pos.hallId,
-        period: pos.period,
-        date: pos.date
-      });
+    assignments.push({
+      examId: String(pos.primaryExam.id),
+      teacherId: tId,
+      hallId: pos.hallId,
+      period: pos.period,
+      date: pos.date,
     });
 
     finalStats[tId] = (finalStats[tId] || 0) + pos.duration;
   });
 
-  return { assignments, stats: finalStats };
+  // Independent Compliance Audit across final positions
+  let absenceViolations = 0;
+  let conflictViolations = 0;
+  let specialtyViolations = 0;
+  let ownSubjectPeriodViolations = 0;
+  let maxOnePerDayViolations = 0;
+  let oneDayOffViolations = 0;
+
+  let auditMinDuties = Infinity;
+  let auditMaxDuties = 0;
+
+  for (const tId of teacherIds) {
+    const t = teacherById.get(tId)!;
+    const list = teacherPositions.get(tId) || [];
+    if (list.length < auditMinDuties) auditMinDuties = list.length;
+    if (list.length > auditMaxDuties) auditMaxDuties = list.length;
+
+    const datesMap = new Map<string, number>();
+    for (let i = 0; i < list.length; i++) {
+      const p1 = list[i];
+      if (isTeacherAbsent(t, p1)) absenceViolations++;
+      if (violatesOwnSubjectPeriod(t, p1)) ownSubjectPeriodViolations++;
+      if (violatesHallSpecialty(t, p1)) specialtyViolations++;
+
+      datesMap.set(p1.date, (datesMap.get(p1.date) || 0) + 1);
+      for (let j = i + 1; j < list.length; j++) {
+        if (positionsOverlap(p1, list[j])) conflictViolations++;
+      }
+    }
+
+    if (maxOnePerDay) {
+      datesMap.forEach(cnt => {
+        if (cnt > 1) maxOnePerDayViolations += cnt - 1;
+      });
+    }
+    if (oneDayOff && allDates.length >= 2 && datesMap.size >= allDates.length) {
+      oneDayOffViolations++;
+    }
+  }
+
+  if (auditMinDuties === Infinity) auditMinDuties = 0;
+
+  const uncoveredPositions = Math.max(0, dutyPositions.length - assignments.length);
+  const isFullyCompliant =
+    uncoveredPositions === 0 &&
+    absenceViolations === 0 &&
+    conflictViolations === 0 &&
+    specialtyViolations === 0 &&
+    ownSubjectPeriodViolations === 0 &&
+    maxOnePerDayViolations === 0 &&
+    oneDayOffViolations === 0 &&
+    auditMaxDuties - auditMinDuties <= 1;
+
+  return {
+    assignments,
+    stats: finalStats,
+    compliance: {
+      totalPositions: dutyPositions.length,
+      assignedPositions: assignments.length,
+      uncoveredPositions,
+      absenceViolations,
+      conflictViolations,
+      specialtyViolations,
+      ownSubjectPeriodViolations,
+      maxOnePerDayViolations,
+      oneDayOffViolations,
+      minDuties: auditMinDuties,
+      maxDuties: auditMaxDuties,
+      isFullyCompliant,
+    },
+  };
 }
+

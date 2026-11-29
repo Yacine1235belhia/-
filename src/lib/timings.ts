@@ -4,10 +4,10 @@ import { api } from './api';
 export const SETTINGS_CHANGE_EVENT = 'hirasa:settings-change';
 
 export const DEFAULT_LEVEL_TIMING: LevelTimingConfig = {
-  morningSlot1: '08:00 - 10:00',
-  morningSlot2: '10:00 - 12:00',
-  includeAfternoon: false,
-  afternoonSlot: '13:30 - 15:30',
+  morningSlot1: '08:00 - 12:00',
+  morningSlot2: '',
+  includeAfternoon: true,
+  afternoonSlot: '13:00 - 17:00',
   morningTime: '08:00 - 12:00',
   afternoonTime: '13:00 - 17:00',
 };
@@ -98,48 +98,45 @@ export function getLevelConfigFromSettings(
   settings: Partial<SystemSettings> | null | undefined,
   level: LevelKey
 ): LevelTimingConfig {
-  const unifiedSlot1 = normalizeTimeString(settings?.morningSlot1) || DEFAULT_LEVEL_TIMING.morningSlot1;
-  const unifiedSlot2 =
-    settings?.morningSlot2 !== undefined
-      ? normalizeTimeString(settings.morningSlot2)
-      : DEFAULT_LEVEL_TIMING.morningSlot2 || '';
-  const unifiedIncludeAfternoon = Boolean(settings?.includeAfternoon);
-  const unifiedAfternoonSlot = normalizeTimeString(settings?.afternoonSlot) || DEFAULT_LEVEL_TIMING.afternoonSlot || '13:30 - 15:30';
   const unifiedMorningTime =
     normalizeTimeString(settings?.morningTime) ||
-    deriveMorningPeriodFromSlots(unifiedSlot1, unifiedSlot2, DEFAULT_LEVEL_TIMING.morningTime);
+    normalizeTimeString(settings?.morningSlot1) ||
+    DEFAULT_LEVEL_TIMING.morningTime;
   const unifiedAfternoonTime =
-    normalizeTimeString(settings?.afternoonTime) ||
-    DEFAULT_LEVEL_TIMING.afternoonTime;
+    settings?.afternoonTime !== undefined
+      ? normalizeTimeString(settings.afternoonTime)
+      : settings?.afternoonSlot
+      ? normalizeTimeString(settings.afternoonSlot)
+      : DEFAULT_LEVEL_TIMING.afternoonTime;
 
   if (settings?.separateLevelTimings && settings.levelTimings?.[level]) {
     const raw = settings.levelTimings[level];
-    const m1 = raw.morningSlot1 !== undefined ? normalizeTimeString(raw.morningSlot1) : unifiedSlot1;
-    const m2 = raw.morningSlot2 !== undefined ? normalizeTimeString(raw.morningSlot2) : '';
-    const incAft = Boolean(raw.includeAfternoon);
-    const aftSlot = normalizeTimeString(raw.afternoonSlot) || unifiedAfternoonSlot;
     const mTime =
       normalizeTimeString(raw.morningTime) ||
-      deriveMorningPeriodFromSlots(m1, m2, unifiedMorningTime);
+      normalizeTimeString(raw.morningSlot1) ||
+      unifiedMorningTime;
     const aTime =
-      normalizeTimeString(raw.afternoonTime) ||
-      (incAft ? aftSlot : unifiedAfternoonTime);
+      raw.afternoonTime !== undefined
+        ? normalizeTimeString(raw.afternoonTime)
+        : raw.afternoonSlot
+        ? normalizeTimeString(raw.afternoonSlot)
+        : unifiedAfternoonTime;
 
     return {
-      morningSlot1: m1,
-      morningSlot2: m2,
-      includeAfternoon: incAft,
-      afternoonSlot: aftSlot,
+      morningSlot1: mTime,
+      morningSlot2: '',
+      includeAfternoon: Boolean(aTime),
+      afternoonSlot: aTime,
       morningTime: mTime,
       afternoonTime: aTime,
     };
   }
 
   return {
-    morningSlot1: unifiedSlot1,
-    morningSlot2: unifiedSlot2,
-    includeAfternoon: unifiedIncludeAfternoon,
-    afternoonSlot: unifiedAfternoonSlot,
+    morningSlot1: unifiedMorningTime,
+    morningSlot2: '',
+    includeAfternoon: Boolean(unifiedAfternoonTime),
+    afternoonSlot: unifiedAfternoonTime,
     morningTime: unifiedMorningTime,
     afternoonTime: unifiedAfternoonTime,
   };
@@ -151,21 +148,17 @@ export function getScheduleTimeSlotsForLevel(
 ): string[] {
   const cfg = getLevelConfigFromSettings(settings, level);
   const slots: string[] = [];
-  if (cfg.morningSlot1?.trim()) slots.push(normalizeTimeString(cfg.morningSlot1));
-  if (cfg.morningSlot2?.trim()) {
-    const s2 = normalizeTimeString(cfg.morningSlot2);
-    if (!slots.some(s => compactTimeKey(s) === compactTimeKey(s2))) {
-      slots.push(s2);
-    }
+  if (cfg.morningTime?.trim()) {
+    slots.push(normalizeTimeString(cfg.morningTime));
   }
-  if (cfg.includeAfternoon && cfg.afternoonSlot?.trim()) {
-    const aft = normalizeTimeString(cfg.afternoonSlot);
+  if (cfg.afternoonTime?.trim()) {
+    const aft = normalizeTimeString(cfg.afternoonTime);
     if (!slots.some(s => compactTimeKey(s) === compactTimeKey(aft))) {
       slots.push(aft);
     }
   }
   if (slots.length === 0) {
-    slots.push('08:00 - 10:00');
+    slots.push('08:00 - 12:00');
   }
   return slots;
 }
@@ -194,27 +187,10 @@ export function resolveExamEffectiveTimeRange(
   const cfg = getLevelConfigFromSettings(settings, lvl);
   const isMorning = exam.period !== 'afternoon';
 
-  if (settings?.separateLevelTimings) {
-    if (isMorning) {
-      const mSlots = [cfg.morningSlot1, cfg.morningSlot2].filter(Boolean).map(normalizeTimeString);
-      const exTimeKey = compactTimeKey(exam.timeRange);
-      if (exTimeKey && mSlots.some(s => compactTimeKey(s) === exTimeKey)) {
-        return normalizeTimeString(exam.timeRange);
-      }
-      if (mSlots.length === 1) {
-        return mSlots[0];
-      }
-      return normalizeTimeString(exam.timeRange) || cfg.morningTime;
-    }
-    return cfg.includeAfternoon && cfg.afternoonSlot
-      ? normalizeTimeString(cfg.afternoonSlot)
-      : normalizeTimeString(exam.timeRange) || cfg.afternoonTime;
+  if (isMorning) {
+    return cfg.morningTime || normalizeTimeString(exam.timeRange) || '08:00 - 12:00';
   }
-
-  if (exam.timeRange?.trim()) {
-    return normalizeTimeString(exam.timeRange);
-  }
-  return isMorning ? cfg.morningTime : cfg.afternoonTime;
+  return cfg.afternoonTime || normalizeTimeString(exam.timeRange) || '13:00 - 17:00';
 }
 
 export function resolveProctoringPeriodHeaders(
@@ -638,33 +614,11 @@ export async function syncExamsAndScheduleWithSettings(
 
         const lvl = resolveExamLevelKey(ex);
         const cfg = getLevelConfigFromSettings(nextSettings, lvl);
-        const morningSlots = [cfg.morningSlot1, cfg.morningSlot2]
-          .filter(Boolean)
-          .map(normalizeTimeString);
         const isMorning = ex.period !== 'afternoon';
 
-        let targetTimeRange = normalizeTimeString(ex.timeRange);
-
-        if (isMorning && morningSlots.length > 0) {
-          const alreadyMatches =
-            targetTimeRange &&
-            morningSlots.some(s => compactTimeKey(s) === compactTimeKey(targetTimeRange));
-
-          if (!alreadyMatches) {
-            if (morningSlots.length === 1) {
-              targetTimeRange = morningSlots[0];
-            } else {
-              const parsedOld = parseTimeRangeToMinutes(targetTimeRange);
-              targetTimeRange =
-                parsedOld && parsedOld.start >= 10 * 60 ? morningSlots[1] : morningSlots[0];
-            }
-          }
-        } else if (!isMorning) {
-          const aftTarget = normalizeTimeString(cfg.afternoonSlot || cfg.afternoonTime);
-          if (aftTarget) {
-            targetTimeRange = aftTarget;
-          }
-        }
+        const targetTimeRange = isMorning
+          ? (normalizeTimeString(cfg.morningTime) || normalizeTimeString(ex.timeRange))
+          : (normalizeTimeString(cfg.afternoonTime) || normalizeTimeString(ex.timeRange));
 
         const dateChanged = Boolean(targetDate) && targetDate !== trimmedDate;
         const timeChanged =
@@ -695,4 +649,70 @@ export async function syncExamsAndScheduleWithSettings(
   }
 
   return updatedCount;
+}
+
+/**
+ * Unifies exam timing (levelTimings + exams + local schedule) across merged grade levels
+ * (e.g., merging 1st year + 2nd year into a single hall and single exam timing).
+ */
+export async function unifySettingsAndExamsForLevels(
+  levelsToUnify: LevelKey[],
+  sourceLevel?: LevelKey
+): Promise<{ updated: boolean; settings: SystemSettings | null; syncedExams: number }> {
+  const uniqueLevels = Array.from(new Set(levelsToUnify));
+  if (uniqueLevels.length < 2) {
+    return { updated: false, settings: null, syncedExams: 0 };
+  }
+
+  const currentSettings = (await api.get('/api/settings').catch(() => ({}))) as SystemSettings;
+  const src: LevelKey = sourceLevel && uniqueLevels.includes(sourceLevel) ? sourceLevel : uniqueLevels[0];
+  const srcCfg = getLevelConfigFromSettings(currentSettings, src);
+
+  if (!currentSettings?.separateLevelTimings) {
+    const syncedExams = await syncExamsAndScheduleWithSettings(currentSettings || {}, {
+      syncDatesFromStart: false,
+    });
+    return { updated: false, settings: currentSettings || null, syncedExams };
+  }
+
+  const baseLevelTimings = {
+    ...(currentSettings.levelTimings || createDefaultLevelTimings()),
+  };
+
+  let timingDiffers = false;
+  for (const lvl of uniqueLevels) {
+    const cfg = getLevelConfigFromSettings(currentSettings, lvl);
+    if (
+      compactTimeKey(cfg.morningTime) !== compactTimeKey(srcCfg.morningTime) ||
+      compactTimeKey(cfg.afternoonTime) !== compactTimeKey(srcCfg.afternoonTime) ||
+      compactTimeKey(cfg.morningSlot1) !== compactTimeKey(srcCfg.morningSlot1) ||
+      compactTimeKey(cfg.afternoonSlot) !== compactTimeKey(srcCfg.afternoonSlot)
+    ) {
+      timingDiffers = true;
+    }
+    baseLevelTimings[lvl] = { ...srcCfg };
+  }
+
+  if (!timingDiffers) {
+    const syncedExams = await syncExamsAndScheduleWithSettings(currentSettings, {
+      syncDatesFromStart: false,
+    });
+    return { updated: false, settings: currentSettings, syncedExams };
+  }
+
+  const nextSettings: SystemSettings = {
+    ...currentSettings,
+    levelTimings: baseLevelTimings,
+  };
+
+  await api.post('/api/settings', nextSettings);
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem('hirasa_settings', JSON.stringify(nextSettings));
+  }
+
+  const syncedExams = await syncExamsAndScheduleWithSettings(nextSettings, {
+    syncDatesFromStart: false,
+  });
+
+  return { updated: true, settings: nextSettings, syncedExams };
 }

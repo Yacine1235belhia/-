@@ -579,8 +579,13 @@ export const api = {
         if (url === '/api/halls/bulk') {
           const list = getDb('halls');
           const newHalls = data.halls || [];
-          const updatedList = [...list, ...newHalls];
-          setDb('halls', updatedList);
+          const byId = new Map<string, any>();
+          list.forEach((h: any) => { if (h?.id) byId.set(String(h.id), h); });
+          newHalls.forEach((h: any, idx: number) => {
+            const id = String(h.id || `hall_${Date.now()}_${idx}`);
+            byId.set(id, { ...h, id, assignedLevel: h.assignedLevel || 'all' });
+          });
+          setDb('halls', Array.from(byId.values()));
           return { success: true, count: newHalls.length };
         }
 
@@ -592,7 +597,14 @@ export const api = {
           existing.forEach((h: any) => { if (h?.id) byId.set(String(h.id), h); });
           for (let i = 1; i <= count; i++) {
             const id = `hall_${i}`;
-            byId.set(id, { id, name: `القاعة ${String(i).padStart(2, '0')}`, capacity });
+            const prev = byId.get(id);
+            byId.set(id, {
+              id,
+              name: `القاعة ${String(i).padStart(2, '0')}`,
+              capacity,
+              proctorsCount: prev?.proctorsCount ?? null,
+              assignedLevel: prev?.assignedLevel ?? 'all'
+            });
           }
           setDb('halls', Array.from(byId.values()));
           return { success: true, count };

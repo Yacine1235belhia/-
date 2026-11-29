@@ -3,7 +3,6 @@ import { api } from '../lib/api';
 import { LevelKey, LevelTimingConfig, SystemSettings } from '../types';
 import {
   createDefaultLevelTimings,
-  deriveMorningPeriodFromSlots,
   syncExamsAndScheduleWithSettings,
 } from '../lib/timings';
 import {
@@ -21,10 +20,10 @@ export default function SettingsPage() {
     proctorRatio: 2,
     morningTime: '08:00 - 12:00',
     afternoonTime: '13:00 - 17:00',
-    morningSlot1: '08:00 - 10:00',
-    morningSlot2: '10:00 - 12:00',
-    includeAfternoon: false,
-    afternoonSlot: '13:30 - 15:30',
+    morningSlot1: '08:00 - 12:00',
+    morningSlot2: '',
+    includeAfternoon: true,
+    afternoonSlot: '13:00 - 17:00',
     separateLevelTimings: false,
     levelTimings: createDefaultLevelTimings(),
     examStartDate: new Date().toISOString().split('T')[0],
@@ -186,52 +185,52 @@ export default function SettingsPage() {
     );
   };
 
-  const handleApplySplitPreset = (preset: 'split_morning' | 'split_afternoon' | 'standard_two_slots') => {
+  const handleApplySplitPreset = (preset: 'split_morning' | 'split_afternoon' | 'standard_periods') => {
     const nextLevels =
       preset === 'split_morning'
         ? {
             first: {
               morningSlot1: '08:00 - 10:00',
               morningSlot2: '',
-              includeAfternoon: false,
-              afternoonSlot: '13:30 - 15:30',
+              includeAfternoon: true,
+              afternoonSlot: '13:00 - 17:00',
               morningTime: '08:00 - 10:00',
-              afternoonTime: '13:30 - 15:30',
+              afternoonTime: '13:00 - 17:00',
             },
             second: {
               morningSlot1: '08:00 - 10:00',
               morningSlot2: '',
-              includeAfternoon: false,
-              afternoonSlot: '13:30 - 15:30',
+              includeAfternoon: true,
+              afternoonSlot: '13:00 - 17:00',
               morningTime: '08:00 - 10:00',
-              afternoonTime: '13:30 - 15:30',
+              afternoonTime: '13:00 - 17:00',
             },
             third: {
               morningSlot1: '10:00 - 12:00',
               morningSlot2: '',
-              includeAfternoon: false,
-              afternoonSlot: '15:30 - 17:30',
+              includeAfternoon: true,
+              afternoonSlot: '13:00 - 17:00',
               morningTime: '10:00 - 12:00',
-              afternoonTime: '15:30 - 17:30',
+              afternoonTime: '13:00 - 17:00',
             },
           }
         : preset === 'split_afternoon'
         ? {
             first: {
-              morningSlot1: '08:00 - 10:00',
-              morningSlot2: '10:00 - 12:00',
-              includeAfternoon: false,
-              afternoonSlot: '13:30 - 15:30',
+              morningSlot1: '08:00 - 12:00',
+              morningSlot2: '',
+              includeAfternoon: true,
+              afternoonSlot: '13:00 - 17:00',
               morningTime: '08:00 - 12:00',
-              afternoonTime: '13:30 - 15:30',
+              afternoonTime: '13:00 - 17:00',
             },
             second: {
-              morningSlot1: '08:00 - 10:00',
-              morningSlot2: '10:00 - 12:00',
-              includeAfternoon: false,
-              afternoonSlot: '13:30 - 15:30',
+              morningSlot1: '08:00 - 12:00',
+              morningSlot2: '',
+              includeAfternoon: true,
+              afternoonSlot: '13:00 - 17:00',
               morningTime: '08:00 - 12:00',
-              afternoonTime: '13:30 - 15:30',
+              afternoonTime: '13:00 - 17:00',
             },
             third: {
               morningSlot1: '10:00 - 12:00',
@@ -256,14 +255,18 @@ export default function SettingsPage() {
         ? 'تم تطبيق توقيت 08:00 - 10:00 للسنوات 1 و 2 و 10:00 - 12:00 للسنة 3 في الاختبارات والحراسة'
         : preset === 'split_afternoon'
         ? 'تم فصل توقيت السنة 3 (صباحي 10:00-12:00 + مسائي 14:00-16:00) وربطه بالجدول'
-        : 'تم ضبط التوقيت القياسي (حصتين صباحاً) لكل مستوى'
+        : 'تم ضبط التوقيت القياسي (فترة صباحية وفترة مسائية) لكل مستوى'
     );
   };
 
-  const handleQuickLevelSlotPreset = (level: LevelKey, slot1: string, slot2 = '') => {
+  const handleQuickLevelSlotPreset = (level: LevelKey, morning: string) => {
     const currentLevels = settings.levelTimings || createDefaultLevelTimings();
-    const cur = { ...currentLevels[level], morningSlot1: slot1, morningSlot2: slot2 };
-    cur.morningTime = deriveMorningPeriodFromSlots(slot1, slot2, cur.morningTime || '08:00 - 12:00');
+    const cur = {
+      ...currentLevels[level],
+      morningTime: morning,
+      morningSlot1: morning,
+      morningSlot2: '',
+    };
     const nextSettings: SystemSettings = {
       ...settings,
       separateLevelTimings: true,
@@ -276,19 +279,16 @@ export default function SettingsPage() {
   };
 
   const handleUnifiedTimingField = (
-    field: 'morningSlot1' | 'morningSlot2' | 'includeAfternoon' | 'afternoonSlot' | 'morningTime' | 'afternoonTime',
-    value: string | boolean
+    field: 'morningTime' | 'afternoonTime',
+    value: string
   ) => {
     const updated: SystemSettings = { ...settings, [field]: value };
-    if (field === 'morningSlot1' || field === 'morningSlot2') {
-      updated.morningTime = deriveMorningPeriodFromSlots(
-        updated.morningSlot1,
-        updated.morningSlot2,
-        updated.morningTime || '08:00 - 12:00'
-      );
-    }
-    if (field === 'afternoonSlot' && updated.includeAfternoon && typeof value === 'string' && value.trim()) {
-      updated.afternoonTime = value.trim();
+    if (field === 'morningTime') {
+      updated.morningSlot1 = value;
+      updated.morningSlot2 = '';
+    } else if (field === 'afternoonTime') {
+      updated.afternoonSlot = value;
+      updated.includeAfternoon = Boolean(value.trim());
     }
     updateAndAutoPersist(updated);
     scheduleAutoSyncTimings(updated);
@@ -296,20 +296,17 @@ export default function SettingsPage() {
 
   const handleLevelTimingField = (
     level: LevelKey,
-    field: keyof LevelTimingConfig,
-    value: string | boolean
+    field: 'morningTime' | 'afternoonTime',
+    value: string
   ) => {
     const currentLevels = settings.levelTimings || createDefaultLevelTimings();
     const cur = { ...currentLevels[level], [field]: value };
-    if (field === 'morningSlot1' || field === 'morningSlot2') {
-      cur.morningTime = deriveMorningPeriodFromSlots(
-        cur.morningSlot1,
-        cur.morningSlot2,
-        cur.morningTime || '08:00 - 12:00'
-      );
-    }
-    if (field === 'afternoonSlot' && cur.includeAfternoon && typeof value === 'string' && value.trim()) {
-      cur.afternoonTime = value.trim();
+    if (field === 'morningTime') {
+      cur.morningSlot1 = value;
+      cur.morningSlot2 = '';
+    } else if (field === 'afternoonTime') {
+      cur.afternoonSlot = value;
+      cur.includeAfternoon = Boolean(value.trim());
     }
     const nextSettings: SystemSettings = {
       ...settings,
@@ -681,81 +678,30 @@ export default function SettingsPage() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-slate-300">حصة الاختبار 1 (صباحاً)</label>
-                    <input
-                      value={settings.morningSlot1 ?? '08:00 - 10:00'}
-                      onChange={e => handleUnifiedTimingField('morningSlot1', e.target.value)}
-                      onBlur={() => flushImmediateTimingSync(settings)}
-                      placeholder="08:00 - 10:00"
-                      className="w-full p-3 bg-[#182643] border border-slate-700 rounded-xl outline-none focus:border-cyan-400 text-white text-sm font-mono font-bold text-center"
-                      dir="ltr"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-slate-300">حصة الاختبار 2 (اختياري)</label>
-                    <input
-                      value={settings.morningSlot2 ?? '10:00 - 12:00'}
-                      onChange={e => handleUnifiedTimingField('morningSlot2', e.target.value)}
-                      onBlur={() => flushImmediateTimingSync(settings)}
-                      placeholder="10:00 - 12:00 (أو فارغ)"
-                      className="w-full p-3 bg-[#182643] border border-slate-700 rounded-xl outline-none focus:border-cyan-400 text-white text-sm font-mono font-bold text-center"
-                      dir="ltr"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-cyan-300">الفترة الصباحية (للحراسة)</label>
+                    <label className="block text-xs font-bold text-cyan-300">الفترة الصباحية</label>
                     <input
                       value={settings.morningTime || '08:00 - 12:00'}
                       onChange={e => handleUnifiedTimingField('morningTime', e.target.value)}
                       onBlur={() => flushImmediateTimingSync(settings)}
-                      className="w-full p-3 bg-[#091021] border border-cyan-500/40 rounded-xl outline-none focus:border-cyan-400 text-cyan-200 text-sm font-mono font-bold text-center"
+                      placeholder="08:00 - 12:00"
+                      className="w-full p-3.5 bg-[#091021] border border-cyan-500/40 rounded-xl outline-none focus:border-cyan-400 text-cyan-200 text-sm font-mono font-bold text-center"
                       dir="ltr"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-purple-300">الفترة المسائية (للحراسة)</label>
+                    <label className="block text-xs font-bold text-purple-300">الفترة المسائية</label>
                     <input
-                      value={settings.afternoonTime || '13:00 - 17:00'}
+                      value={settings.afternoonTime ?? '13:00 - 17:00'}
                       onChange={e => handleUnifiedTimingField('afternoonTime', e.target.value)}
                       onBlur={() => flushImmediateTimingSync(settings)}
-                      className="w-full p-3 bg-[#091021] border border-purple-500/40 rounded-xl outline-none focus:border-purple-400 text-purple-200 text-sm font-mono font-bold text-center"
+                      placeholder="13:00 - 17:00"
+                      className="w-full p-3.5 bg-[#091021] border border-purple-500/40 rounded-xl outline-none focus:border-purple-400 text-purple-200 text-sm font-mono font-bold text-center"
                       dir="ltr"
                     />
                   </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#182643]/70 p-3.5 rounded-xl border border-slate-700/60">
-                  <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(settings.includeAfternoon)}
-                      onChange={e => {
-                        const checked = e.target.checked;
-                        const next = { ...settings, includeAfternoon: checked };
-                        persistAndSyncTimings(next);
-                      }}
-                      className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500 cursor-pointer"
-                    />
-                    <span>إدراج حصة مسائية تلقائياً في جدول الاختبارات</span>
-                  </label>
-
-                  {settings.includeAfternoon && (
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-slate-400">توقيت الحصة المسائية:</span>
-                      <input
-                        value={settings.afternoonSlot || '13:30 - 15:30'}
-                        onChange={e => handleUnifiedTimingField('afternoonSlot', e.target.value)}
-                        onBlur={() => flushImmediateTimingSync(settings)}
-                        className="w-36 p-2 bg-[#091021] border border-slate-700 rounded-xl outline-none focus:border-cyan-400 text-white text-xs font-mono font-bold text-center"
-                        dir="ltr"
-                      />
-                    </div>
-                  )}
                 </div>
               </div>
             ) : (
@@ -781,10 +727,10 @@ export default function SettingsPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleApplySplitPreset('standard_two_slots')}
+                      onClick={() => handleApplySplitPreset('standard_periods')}
                       className="px-3 py-1.5 rounded-xl bg-[#182643] hover:bg-[#1E2F52] text-slate-300 border border-slate-700 text-xs font-bold transition-all cursor-pointer"
                     >
-                      إرجاع حصتين لكل مستوى
+                      إرجاع التوقيت القياسي
                     </button>
                   </div>
                 </div>
@@ -827,23 +773,22 @@ export default function SettingsPage() {
                         {/* One-click quick slots for this specific level */}
                         <div className="flex flex-wrap gap-1.5">
                           {[
-                            { label: '08-10 فقط', s1: '08:00 - 10:00', s2: '' },
-                            { label: '10-12 فقط', s1: '10:00 - 12:00', s2: '' },
-                            { label: '08-10 و 10-12', s1: '08:00 - 10:00', s2: '10:00 - 12:00' },
+                            { label: '08:00 - 10:00', val: '08:00 - 10:00' },
+                            { label: '10:00 - 12:00', val: '10:00 - 12:00' },
+                            { label: '08:00 - 12:00', val: '08:00 - 12:00' },
                           ].map((preset) => {
-                            const active =
-                              cfg.morningSlot1.replace(/\s+/g, '') === preset.s1.replace(/\s+/g, '') &&
-                              (cfg.morningSlot2 || '').replace(/\s+/g, '') === preset.s2.replace(/\s+/g, '');
+                            const active = cfg.morningTime.replace(/\s+/g, '') === preset.val.replace(/\s+/g, '');
                             return (
                               <button
                                 key={preset.label}
                                 type="button"
-                                onClick={() => handleQuickLevelSlotPreset(lvl.key, preset.s1, preset.s2)}
+                                onClick={() => handleQuickLevelSlotPreset(lvl.key, preset.val)}
                                 className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ${
                                   active
                                     ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
                                     : 'bg-[#091021] border-slate-700 text-slate-400 hover:text-white hover:border-slate-500'
                                 }`}
+                                dir="ltr"
                               >
                                 {preset.label}
                               </button>
@@ -851,84 +796,26 @@ export default function SettingsPage() {
                           })}
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2.5">
+                        <div className="grid grid-cols-2 gap-2.5 pt-1">
                           <div className="space-y-1">
-                            <label className="block text-[11px] font-bold text-slate-300">الحصة الصباحية 1</label>
-                            <input
-                              value={cfg.morningSlot1}
-                              onChange={e => handleLevelTimingField(lvl.key, 'morningSlot1', e.target.value)}
-                              onBlur={() => flushImmediateTimingSync(settings)}
-                              placeholder="08:00 - 10:00"
-                              className="w-full p-2.5 bg-[#091021] border border-slate-700 rounded-xl outline-none focus:border-cyan-400 text-white text-xs font-mono font-bold text-center"
-                              dir="ltr"
-                            />
-                          </div>
-
-                          <div className="space-y-1">
-                            <label className="block text-[11px] font-bold text-slate-400">الحصة 2 (اختياري)</label>
-                            <input
-                              value={cfg.morningSlot2 || ''}
-                              onChange={e => handleLevelTimingField(lvl.key, 'morningSlot2', e.target.value)}
-                              onBlur={() => flushImmediateTimingSync(settings)}
-                              placeholder="فارغ لحصة واحدة"
-                              className="w-full p-2.5 bg-[#091021] border border-slate-700 rounded-xl outline-none focus:border-cyan-400 text-white text-xs font-mono font-bold text-center placeholder:font-sans placeholder:text-[10px]"
-                              dir="ltr"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="space-y-1.5 bg-[#091021]/60 p-2.5 rounded-xl border border-slate-700/50">
-                          <label className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-slate-300">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(cfg.includeAfternoon)}
-                              onChange={e => {
-                                const checked = e.target.checked;
-                                const currentLevels = settings.levelTimings || createDefaultLevelTimings();
-                                const nextSettings: SystemSettings = {
-                                  ...settings,
-                                  separateLevelTimings: true,
-                                  levelTimings: {
-                                    ...currentLevels,
-                                    [lvl.key]: { ...currentLevels[lvl.key], includeAfternoon: checked },
-                                  },
-                                };
-                                persistAndSyncTimings(nextSettings);
-                              }}
-                              className="w-3.5 h-3.5 text-sky-500 rounded border-slate-600 cursor-pointer"
-                            />
-                            <span>إدراج حصة مسائية في جدول الاختبارات</span>
-                          </label>
-                          {cfg.includeAfternoon && (
-                            <input
-                              value={cfg.afternoonSlot || '13:30 - 15:30'}
-                              onChange={e => handleLevelTimingField(lvl.key, 'afternoonSlot', e.target.value)}
-                              onBlur={() => flushImmediateTimingSync(settings)}
-                              placeholder="13:30 - 15:30"
-                              className="w-full p-2 bg-[#121E36] border border-slate-700 rounded-lg outline-none focus:border-cyan-400 text-white text-xs font-mono font-bold text-center"
-                              dir="ltr"
-                            />
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2.5 pt-1 border-t border-slate-700/50">
-                          <div className="space-y-1">
-                            <label className="block text-[10px] font-bold text-cyan-300">صباحي (الحراسة)</label>
+                            <label className="block text-[11px] font-bold text-cyan-300">الفترة الصباحية</label>
                             <input
                               value={cfg.morningTime}
                               onChange={e => handleLevelTimingField(lvl.key, 'morningTime', e.target.value)}
                               onBlur={() => flushImmediateTimingSync(settings)}
-                              className="w-full p-2 bg-[#091021] border border-cyan-500/30 rounded-xl outline-none focus:border-cyan-400 text-cyan-200 text-xs font-mono font-bold text-center"
+                              placeholder="08:00 - 12:00"
+                              className="w-full p-2.5 bg-[#091021] border border-cyan-500/30 rounded-xl outline-none focus:border-cyan-400 text-cyan-200 text-xs font-mono font-bold text-center"
                               dir="ltr"
                             />
                           </div>
                           <div className="space-y-1">
-                            <label className="block text-[10px] font-bold text-purple-300">مسائي (الحراسة)</label>
+                            <label className="block text-[11px] font-bold text-purple-300">الفترة المسائية</label>
                             <input
                               value={cfg.afternoonTime}
                               onChange={e => handleLevelTimingField(lvl.key, 'afternoonTime', e.target.value)}
                               onBlur={() => flushImmediateTimingSync(settings)}
-                              className="w-full p-2 bg-[#091021] border border-purple-500/30 rounded-xl outline-none focus:border-purple-400 text-purple-200 text-xs font-mono font-bold text-center"
+                              placeholder="13:00 - 17:00"
+                              className="w-full p-2.5 bg-[#091021] border border-purple-500/30 rounded-xl outline-none focus:border-purple-400 text-purple-200 text-xs font-mono font-bold text-center"
                               dir="ltr"
                             />
                           </div>

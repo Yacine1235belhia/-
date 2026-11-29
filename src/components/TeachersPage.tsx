@@ -6,7 +6,8 @@ import { UserPlus, Trash2, Edit2, Search, FileUp, FileDown, Printer, Download, U
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
-import { printHtmlDirectly } from '../utils/printHelpers';
+import { printHtmlDirectly, getArabicDayName } from '../utils/printHelpers';
+import { isBelhiaYacine } from '../lib/allocation';
 import ExcelImportModal from './ExcelImportModal';
 import AutoAddTeachersPanel from './AutoAddTeachersPanel';
 
@@ -61,20 +62,92 @@ export default function TeachersPage() {
     }
   }, [editingTeacher]);
 
+  const applyBelhiaYacineRestDay = async (loadedTeachers: Teacher[], currentExams: Exam[]) => {
+    try {
+      const target = loadedTeachers.find(t => isBelhiaYacine(t.name));
+      if (!target || !target.id) return;
+
+      // If already has exceptions set, do not override unless empty
+      const existingEx = Array.isArray(target.availabilityExceptions) ? target.availabilityExceptions : [];
+      if (existingEx.length > 0) return;
+
+      const allDates = Array.from(new Set(currentExams.map(e => e.date).filter(Boolean)));
+      if (allDates.length === 0) return;
+
+      const restExceptions: string[] = [];
+      allDates.forEach(dateStr => {
+        const dayName = getArabicDayName(String(dateStr || ''));
+        // Give day off on Thursday (الخميس) or Sunday (الأحد)
+        if (dayName === 'الخميس' || dayName === 'الأحد') {
+          restExceptions.push(String(dateStr));
+          restExceptions.push(`${dateStr}-morning`);
+          restExceptions.push(`${dateStr}-afternoon`);
+        }
+      });
+
+      if (restExceptions.length > 0) {
+        await api.put(`/api/teachers/${target.id}`, {
+          availabilityExceptions: JSON.stringify(restExceptions)
+        });
+      }
+    } catch (e) {
+      console.error('Error auto-assigning Belhia Yacine rest day:', e);
+    }
+  };
+
+  const handleApplyBelhiaYacineRestDay = async () => {
+    const target = teachers.find(t => isBelhiaYacine(t.name));
+
+    if (!target || !target.id) {
+      toast.error('لم يتم العثور على الأستاذ بلحية ياسين في القائمة');
+      return;
+    }
+
+    const allDates = Array.from(new Set(exams.map(e => e.date).filter(Boolean)));
+    if (allDates.length === 0) {
+      toast.error('لا توجد تواريخ امتحانات مبرمجة حالياً لتحديد يوم الراحة');
+      return;
+    }
+
+    const restExceptions: string[] = [];
+    allDates.forEach(dateStr => {
+      const dayName = getArabicDayName(String(dateStr || ''));
+      if (dayName === 'الخميس' || dayName === 'الأحد') {
+        restExceptions.push(String(dateStr));
+        restExceptions.push(`${dateStr}-morning`);
+        restExceptions.push(`${dateStr}-afternoon`);
+      }
+    });
+
+    try {
+      await api.put(`/api/teachers/${target.id}`, {
+        availabilityExceptions: JSON.stringify(restExceptions)
+      });
+      toast.success('تم تعيين يوم راحة (الخميس / الأحد) للأستاذ بلحية ياسين بنجاح!');
+      fetchLists();
+    } catch (e) {
+      toast.error('حدث خطأ أثناء تعيين يوم الراحة');
+    }
+  };
+
   const fetchLists = async () => {
     try {
       const [tData, eData] = await Promise.all([
         api.get('/api/teachers'),
         api.get('/api/exams')
       ]);
-      setTeachers((tData || []).map((d: any) => ({
+      const mappedTeachers = (tData || []).map((d: any) => ({
         ...d,
         availabilityExceptions: typeof d.availabilityExceptions === 'string' ? JSON.parse(d.availabilityExceptions) : d.availabilityExceptions || [],
         totalHours: Number(d.totalHours) || 0,
         isExempt: Boolean(d.isExempt),
         exemptReason: d.exemptReason ? String(d.exemptReason) : ''
-      })));
+      }));
+      setTeachers(mappedTeachers);
       setExams(eData || []);
+
+      // Automatically ensure Belhia Yacine has his day off (Sunday or Thursday)
+      await applyBelhiaYacineRestDay(mappedTeachers, eData || []);
     } catch (e) {
       console.error(e);
       toast.error('حدث خطأ في جلب البيانات');
@@ -551,6 +624,15 @@ export default function TeachersPage() {
             </button>
 
             <button
+              onClick={handleApplyBelhiaYacineRestDay}
+              className="flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white border border-teal-500/40 px-3.5 py-2.5 rounded-xl transition-colors font-bold text-xs cursor-pointer shadow-md"
+              title="تعيين يوم راحة تلقائي للأستاذ بلحية ياسين (الأحد أو الخميس)"
+            >
+              <Sparkles size={15} />
+              <span>يوم راحة: بلحية ياسين</span>
+            </button>
+
+            <button
               onClick={handlePrintTeachers}
               className="flex items-center justify-center gap-1.5 bg-[#121E36] text-amber-300 border border-amber-500/30 px-3.5 py-2.5 rounded-xl hover:bg-[#182643] transition-colors font-bold text-xs cursor-pointer"
             >
@@ -726,6 +808,11 @@ export default function TeachersPage() {
               <tr key={teacher.id} className={`border-b border-slate-800/60 transition-colors ${teacher.isExempt ? 'bg-rose-950/20 hover:bg-rose-950/30' : 'hover:bg-[#121E36]/40'}`}>
                 <td className="p-4 font-bold text-white text-sm">
                   <span className={`align-middle ${teacher.isExempt ? 'line-through text-slate-400' : ''}`}>{teacher.name}</span>
+                  {isBelhiaYacine(teacher.name) && (
+                    <span className="mr-2 text-[10px] bg-teal-500/20 text-teal-300 border border-teal-500/40 px-2 py-0.5 rounded-full font-bold">
+                      راحة: الأحد أو الخميس
+                    </span>
+                  )}
                   {isDemoTeacher(teacher) && (
                     <span className="mr-2 text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-full font-bold">
                       بيانات تجريبية

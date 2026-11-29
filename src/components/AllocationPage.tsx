@@ -2,13 +2,28 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import html2pdf from 'html2pdf.js';
 import { api } from '../lib/api';
-import { Teacher, Exam, Hall, Assignment, SystemSettings } from '../types';
-import { generateAssignments } from '../lib/allocation';
+import { Teacher, Exam, Hall, Assignment, SystemSettings, ExamGroup } from '../types';
+import {
+  generateAssignments,
+  isSameSubject,
+  isTeacherAbsentForSlot,
+  getHallAssignedLevel,
+  getHallLevelShortTag,
+  doesHallMatchExam,
+  doesHallMatchSession,
+  doesHallMatchGenerationLevels,
+  isBelhiaYacine
+} from '../lib/allocation';
 import {
   SETTINGS_CHANGE_EVENT,
   buildTeacherScheduleRows,
+  buildWorkingDaysFromStartDate,
   compactTimeKey,
   doTimeRangesOverlap,
+  formatLocalDateStr,
+  getScheduleTimeSlotsForLevel,
+  isMorningTimeRange,
+  parseTimeRangeToMinutes,
   resolveExamEffectiveTimeRange,
   resolveProctoringPeriodHeaders,
   resolveSessionSlotLists
@@ -85,6 +100,7 @@ export default function AllocationPage() {
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [halls, setHalls] = useState<Hall[]>([]);
+  const [examGroups, setExamGroups] = useState<ExamGroup[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -104,14 +120,54 @@ export default function AllocationPage() {
   // View Format in UI: 'grid' (بطاقات الأساتذة) | 'master_grid' (الجدول العام الملون) | 'halls_matrix' (جدول القاعات) | 'table' (قائمة التكليفات)
   const [viewFormat, setViewFormat] = useState<'grid' | 'master_grid' | 'halls_matrix' | 'table'>('grid');
 
-  // Allocation Smart Rules Parameters
-  const [defaultProctorsPerHall, setDefaultProctorsPerHall] = useState<number>(2);
-  const [reserveProctorsPerPeriod, setReserveProctorsPerPeriod] = useState<number>(1);
-  const [maxOnePerDay, setMaxOnePerDay] = useState<boolean>(true);
-  const [avoidSpecialty, setAvoidSpecialty] = useState<boolean>(true);
-  const [exemptOnOwnSubjectDay, setExemptOnOwnSubjectDay] = useState<boolean>(true);
-  const [oneDayOff, setOneDayOff] = useState<boolean>(true);
+  // Allocation Smart Rules Parameters (persisted locally so user selections are preserved)
+  const [savedRules] = useState<Record<string, any> | null>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('hirasa_allocation_rules') : null;
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [defaultProctorsPerHall, setDefaultProctorsPerHall] = useState<number>(() =>
+    savedRules && Number(savedRules.defaultProctorsPerHall) >= 1 ? Number(savedRules.defaultProctorsPerHall) : 2
+  );
+  const [reserveProctorsPerPeriod, setReserveProctorsPerPeriod] = useState<number>(() =>
+    savedRules && Number.isFinite(Number(savedRules.reserveProctorsPerPeriod))
+      ? Math.max(0, Number(savedRules.reserveProctorsPerPeriod))
+      : 1
+  );
+  const [maxOnePerDay, setMaxOnePerDay] = useState<boolean>(() =>
+    savedRules && typeof savedRules.maxOnePerDay === 'boolean' ? savedRules.maxOnePerDay : true
+  );
+  const [avoidSpecialty, setAvoidSpecialty] = useState<boolean>(() =>
+    savedRules && typeof savedRules.avoidSpecialty === 'boolean' ? savedRules.avoidSpecialty : true
+  );
+  const [exemptOnOwnSubjectDay, setExemptOnOwnSubjectDay] = useState<boolean>(() =>
+    savedRules && typeof savedRules.exemptOnOwnSubjectDay === 'boolean' ? savedRules.exemptOnOwnSubjectDay : true
+  );
+  const [oneDayOff, setOneDayOff] = useState<boolean>(() =>
+    savedRules && typeof savedRules.oneDayOff === 'boolean' ? savedRules.oneDayOff : true
+  );
   const [showRulesPanel, setShowRulesPanel] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'hirasa_allocation_rules',
+        JSON.stringify({
+          defaultProctorsPerHall,
+          reserveProctorsPerPeriod,
+          maxOnePerDay,
+          avoidSpecialty,
+          exemptOnOwnSubjectDay,
+          oneDayOff,
+        })
+      );
+    } catch {}
+  }, [defaultProctorsPerHall, reserveProctorsPerPeriod, maxOnePerDay, avoidSpecialty, exemptOnOwnSubjectDay, oneDayOff]);
+
+  const activeRulesCount = [maxOnePerDay, avoidSpecialty, exemptOnOwnSubjectDay, oneDayOff].filter(Boolean).length;
 
   // Print & synced timing settings
   const [systemSettings, setSystemSettings] = useState<SystemSettings | null>(null);
@@ -573,8 +629,9 @@ export default function AllocationPage() {
       api.get('/api/exams'),
       api.get('/api/halls'),
       api.get('/api/settings'),
-      api.get('/api/assignments')
-    ]).then(async ([tData, eData, hData, sData, aData]) => {
+      api.get('/api/assignments'),
+      api.get('/api/exam_groups').catch(() => [])
+    ]).then(async ([tData, eData, hData, sData, aData, gData]) => {
       const normalized = normalizeTeacherList(tData);
       setTeachers(normalized);
       if (normalized.length > 0) {
@@ -582,13 +639,14 @@ export default function AllocationPage() {
       }
       setExams(eData || []);
       setHalls(hData || []);
+      setExamGroups(Array.isArray(gData) ? gData : []);
       if (sData) {
         setSystemSettings(sData);
         if (sData.institutionName) setInstitutionName(sData.institutionName);
         if (sData.wilaya) setWilaya(sData.wilaya);
         if (sData.schoolYear) setSchoolYear(sData.schoolYear);
         if (sData.selectedTerm) setSelectedTerm(sData.selectedTerm);
-        if (sData.proctorRatio && Number(sData.proctorRatio) > 0) {
+        if (!savedRules?.defaultProctorsPerHall && sData.proctorRatio && Number(sData.proctorRatio) > 0) {
           setDefaultProctorsPerHall(Number(sData.proctorRatio));
         }
         if (sData.morningTime) setMorningTime(sData.morningTime);
@@ -662,24 +720,29 @@ export default function AllocationPage() {
 
   const isThirdTerm = selectedTerm.includes('الثالث') || selectedTerm.includes('3');
 
-  // Determine canonical grade level of an exam ('first' | 'second' | 'third' | 'first_second')
-  const getExamGradeLevel = (exam?: Exam): 'first' | 'second' | 'third' | 'first_second' => {
+  // Determine canonical grade level of an exam ('first' | 'second' | 'third' | 'first_second' | 'all')
+  const getExamGradeLevel = (exam?: Exam): 'first' | 'second' | 'third' | 'first_second' | 'all' => {
     if (!exam) return 'first_second';
     if (exam.targetLevel === 'first') return 'first';
     if (exam.targetLevel === 'second') return 'second';
     if (exam.targetLevel === 'third') return 'third';
 
     const streamStr = String(exam.stream || '').toLowerCase();
+    if (streamStr.includes('جميع المستويات') || streamStr.includes('كل المستويات') || streamStr.includes('شامل')) {
+      return 'all';
+    }
+    if (exam.targetLevel === 'first_second') return 'first_second';
     if (streamStr.includes('ثالثة') || streamStr.includes('بكالوريا') || streamStr.includes('3ثا')) return 'third';
     if (streamStr.includes('ثانية') || streamStr.includes('2ثا')) return 'second';
     if (streamStr.includes('أولى') || streamStr.includes('جذع مشترك') || streamStr.includes('ج م') || streamStr.includes('1ثا')) return 'first';
 
-    return exam.targetLevel === 'first_second' ? 'first_second' : 'first_second';
+    return 'first_second';
   };
 
   const doesExamMatchSession = (exam: Exam, session: SessionTab): boolean => {
     if (session === 'all') return true;
     const lvl = getExamGradeLevel(exam);
+    if (lvl === 'all') return true;
     if (session === 'first_second') return lvl === 'first' || lvl === 'second' || lvl === 'first_second';
     if (session === 'first') return lvl === 'first' || lvl === 'first_second';
     if (session === 'second') return lvl === 'second' || lvl === 'first_second';
@@ -689,6 +752,7 @@ export default function AllocationPage() {
   const doesExamMatchGenerationLevels = (exam: Exam, levels: GradeLevelKey[]): boolean => {
     if (levels.length === 0) return false;
     const lvl = getExamGradeLevel(exam);
+    if (lvl === 'all') return true;
     if (lvl === 'first_second') {
       return levels.includes('first') || levels.includes('second');
     }
@@ -708,6 +772,73 @@ export default function AllocationPage() {
   const activeExams = activeSession === 'all'
     ? exams
     : getSessionExams(activeSession);
+
+  interface TimeSlotColumn {
+    key: string;
+    date: string;
+    period: 'morning' | 'afternoon';
+    timeRange: string;
+    subjectsLabel: string;
+    exams: Exam[];
+    examIds: Set<string>;
+  }
+
+  const activeTimeSlots: TimeSlotColumn[] = (() => {
+    const map = new Map<string, TimeSlotColumn>();
+    activeExams.forEach(ex => {
+      const tr = resolveExamEffectiveTimeRange(ex, systemSettings);
+      const tKey = compactTimeKey(tr) || 'default';
+      const key = `${ex.date}::${ex.period}::${tKey}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          date: ex.date,
+          period: ex.period === 'afternoon' ? 'afternoon' : 'morning',
+          timeRange: tr,
+          subjectsLabel: ex.subject || 'حراسة القاعات',
+          exams: [ex],
+          examIds: new Set(ex.id ? [String(ex.id)] : []),
+        });
+      } else {
+        const slot = map.get(key)!;
+        slot.exams.push(ex);
+        if (ex.id) slot.examIds.add(String(ex.id));
+      }
+    });
+
+    return Array.from(map.values())
+      .map(slot => {
+        const subs = Array.from(new Set(slot.exams.map(e => e.subject).filter(Boolean)));
+        let subjectsLabel = 'حراسة القاعات';
+        if (subs.length === 1) {
+          subjectsLabel = subs[0];
+        } else if (subs.length === 2) {
+          subjectsLabel = subs.join(' / ');
+        } else if (subs.length > 2) {
+          subjectsLabel = `${subs.slice(0, 2).join(' / ')} +${subs.length - 2}`;
+        }
+        return { ...slot, subjectsLabel };
+      })
+      .sort((a, b) => {
+        const dComp = a.date.localeCompare(b.date);
+        if (dComp !== 0) return dComp;
+        if (a.period !== b.period) return a.period === 'morning' ? -1 : 1;
+        const pA = parseTimeRangeToMinutes(a.timeRange);
+        const pB = parseTimeRangeToMinutes(b.timeRange);
+        if (pA && pB && pA.start !== pB.start) return pA.start - pB.start;
+        return a.timeRange.localeCompare(b.timeRange);
+      });
+  })();
+
+  // Active halls for the current session view & hall timetable print
+  const activeHallsForSession = halls.filter(h =>
+    doesHallMatchSession(h, activeSession) ||
+    assignments.some(
+      a =>
+        String(a.hallId) === String(h.id) &&
+        activeTimeSlots.some(slot => slot.examIds.has(String(a.examId)))
+    )
+  );
 
   // Available teachers pool (excluding demo teachers when real teachers exist, and always excluding exempt teachers)
   const realTeachers = teachers.filter(t => !isDemoTeacher(t));
@@ -818,14 +949,121 @@ export default function AllocationPage() {
     toast.success('تم تحميل جدول الحراسة بنجاح كملف Excel');
   };
 
+  const buildFallbackExamSessions = (
+    effectiveSettings: SystemSettings | null,
+    levels: GradeLevelKey[]
+  ): Exam[] => {
+    let workingDays: Array<{
+      date: string;
+      timeSlots?: Array<{ timeRange: string }>;
+      timeSlotsByLevel?: Partial<Record<GradeLevelKey, Array<{ timeRange: string }>>>;
+    }> = [];
+
+    try {
+      const rawDays = localStorage.getItem('hirasa_days_schedule');
+      if (rawDays) {
+        const parsed = JSON.parse(rawDays);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          workingDays = parsed.filter((d: any) => d && d.date);
+        }
+      }
+    } catch {
+      // Ignore malformed local schedule and fall back to date builder
+    }
+
+    if (workingDays.length === 0) {
+      let startStr = (effectiveSettings?.examStartDate || '').trim();
+      if (!startStr) {
+        const now = new Date();
+        const sun = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+        startStr = formatLocalDateStr(sun);
+      }
+      workingDays = buildWorkingDaysFromStartDate(startStr, effectiveSettings, {
+        count: 5,
+        endDateStr: effectiveSettings?.examEndDate,
+      });
+    }
+
+    const generated: Exam[] = [];
+    const ts = Date.now();
+
+    workingDays.forEach((day, dIdx) => {
+      const slotMap = new Map<string, { timeRange: string; levelKeys: GradeLevelKey[] }>();
+
+      if (effectiveSettings?.separateLevelTimings) {
+        levels.forEach(lvl => {
+          const rawSlots =
+            day.timeSlotsByLevel?.[lvl]?.map(s => s.timeRange).filter(Boolean) ||
+            getScheduleTimeSlotsForLevel(effectiveSettings, lvl);
+          rawSlots.forEach(tr => {
+            const tKey = compactTimeKey(tr);
+            if (!tKey) return;
+            if (!slotMap.has(tKey)) {
+              slotMap.set(tKey, { timeRange: tr, levelKeys: [lvl] });
+            } else {
+              const existing = slotMap.get(tKey)!;
+              if (!existing.levelKeys.includes(lvl)) existing.levelKeys.push(lvl);
+            }
+          });
+        });
+      } else {
+        const rawSlots =
+          day.timeSlots?.map(s => s.timeRange).filter(Boolean) ||
+          getScheduleTimeSlotsForLevel(effectiveSettings, levels[0] || 'first');
+        rawSlots.forEach(tr => {
+          const tKey = compactTimeKey(tr);
+          if (tKey && !slotMap.has(tKey)) {
+            slotMap.set(tKey, { timeRange: tr, levelKeys: [...levels] });
+          }
+        });
+      }
+
+      let sIdx = 0;
+      slotMap.forEach(({ timeRange, levelKeys }, tKey) => {
+        const period: 'morning' | 'afternoon' = isMorningTimeRange(timeRange) ? 'morning' : 'afternoon';
+        const parsed = parseTimeRangeToMinutes(timeRange);
+        const duration =
+          parsed && parsed.end > parsed.start
+            ? Math.max(0.5, Math.round(((parsed.end - parsed.start) / 60) * 10) / 10)
+            : 2;
+
+        // Emit explicit per-level fallback exam records so hall-level routing & filtering stay exact
+        levelKeys.forEach((lvl) => {
+          const stream =
+            lvl === 'first'
+              ? 'السنة الأولى ثانوي'
+              : lvl === 'second'
+              ? 'السنة الثانية ثانوي'
+              : 'السنة الثالثة ثانوي';
+
+          const lvlHallCount = halls.filter(h => {
+            const hl = getHallAssignedLevel(h);
+            return hl === lvl || hl === 'all' || (hl === 'first_second' && (lvl === 'first' || lvl === 'second'));
+          }).length;
+
+          generated.push({
+            id: `auto_hall_${lvl}_${day.date}_${tKey}_${dIdx}_${sIdx}_${ts}`,
+            subject: 'حراسة عامة',
+            stream,
+            targetLevel: lvl,
+            date: day.date,
+            period,
+            timeRange,
+            duration,
+            hallCount: lvlHallCount || halls.length || 1,
+            proctorsPerHall: defaultProctorsPerHall || 2,
+          });
+          sIdx++;
+        });
+      });
+    });
+
+    return generated;
+  };
+
   const handleGenerate = async () => {
     if (generationLevels.length === 0) {
       toast.error('يرجى تحديد سنة دراسية واحدة على الأقل لاختبارات التوليد');
-      return;
-    }
-
-    if (selectedExamsForGen.length === 0) {
-      toast.error('لا توجد اختبارات مبرمجة للسنوات المختارة حالياً');
       return;
     }
 
@@ -835,30 +1073,69 @@ export default function AllocationPage() {
       return;
     }
 
-    if (halls.length === 0) {
-      toast.error('يرجى إضافة القاعات أولاً');
-      return;
-    }
-
     if (realTeachers.length === 0 && teachers.length > 0) {
       toast('تنبيه: يتم التوليد بالبيانات التجريبية لعدم إدراج قائمة أساتذة حقيقية بعد. يرجى استيراد قائمتكم الرسمية.', { icon: '⚠️' });
     }
 
     setGenerating(true);
     try {
-      const examsForGeneration = selectedExamsForGen.map(ex => ({
+      const [freshHalls, freshGroups, freshSettings, freshExams] = await Promise.all([
+        api.get('/api/halls').catch(() => halls),
+        api.get('/api/exam_groups').catch(() => examGroups),
+        api.get('/api/settings').catch(() => systemSettings),
+        api.get('/api/exams').catch(() => exams),
+      ]);
+
+      const hallsToUse: Hall[] = Array.isArray(freshHalls) && freshHalls.length > 0 ? freshHalls : halls;
+      const groupsToUse: ExamGroup[] = Array.isArray(freshGroups) ? freshGroups : examGroups;
+      const effectiveSettings = freshSettings || systemSettings;
+      let currentExams: Exam[] = Array.isArray(freshExams) ? freshExams : exams;
+
+      setHalls(hallsToUse);
+      setExamGroups(groupsToUse);
+      if (effectiveSettings) setSystemSettings(effectiveSettings);
+
+      if (hallsToUse.length === 0) {
+        toast.error('يرجى إضافة القاعات أولاً');
+        return;
+      }
+
+      const eligibleHallsForGen = hallsToUse.filter(h => doesHallMatchGenerationLevels(h, generationLevels));
+      if (eligibleHallsForGen.length === 0) {
+        toast.error('لا توجد قاعات مخصصة للمستويات المختارة (تحقق من إعداد القاعات حسب المستوى)');
+        return;
+      }
+
+      let matchingExams = currentExams.filter(ex => doesExamMatchGenerationLevels(ex, generationLevels));
+      if (matchingExams.length === 0) {
+        const fallbackExams = buildFallbackExamSessions(effectiveSettings, generationLevels);
+        if (fallbackExams.length === 0) {
+          toast.error('يرجى تحديد تواريخ وتوقيتات الاختبارات أو إضافتها في جدول الاختبارات');
+          return;
+        }
+        await api.post('/api/exams/bulk', { exams: fallbackExams });
+        currentExams = [...currentExams, ...fallbackExams];
+        setExams(currentExams);
+        matchingExams = fallbackExams;
+        if (!selectedExamForSign && fallbackExams[0]?.id) {
+          setSelectedExamForSign(String(fallbackExams[0].id));
+        }
+      }
+
+      const examsForGeneration = matchingExams.map(ex => ({
         ...ex,
-        timeRange: resolveExamEffectiveTimeRange(ex, systemSettings)
+        timeRange: resolveExamEffectiveTimeRange(ex, effectiveSettings)
       }));
 
-      const result = generateAssignments(selectedTeachersForGen, examsForGeneration, halls, {
+      const result = generateAssignments(selectedTeachersForGen, examsForGeneration, eligibleHallsForGen, {
         proctorsPerHall: defaultProctorsPerHall,
         reserveProctorsPerPeriod,
         maxOnePerDay,
         avoidSpecialty,
         exemptOnOwnSubjectDay,
         oneDayOff,
-        separateLevelTimings: Boolean(systemSettings?.separateLevelTimings)
+        separateLevelTimings: Boolean(effectiveSettings?.separateLevelTimings),
+        examGroups: groupsToUse,
       });
       
       const newAssignmentsWithIds = result.assignments.map((a, idx) => ({
@@ -885,9 +1162,54 @@ export default function AllocationPage() {
         setActiveSession('all');
       }
 
-      toast.success(
-        `تم توليد جدول الحراسة بنجاح (${newAssignmentsWithIds.length} تكليف لـ ${selectedTeachersForGen.length} أستاذ على ${selectedExamsForGen.length} اختبار)`
-      );
+      const teacherDutyCounts = new Map<string, number>();
+      selectedTeachersForGen.forEach(t => {
+        if (t.id) teacherDutyCounts.set(String(t.id), 0);
+      });
+      const coveredHalls = new Set<string>();
+      const coveredSlots = new Set<string>();
+      newAssignmentsWithIds.forEach(a => {
+        const tid = String(a.teacherId);
+        if (teacherDutyCounts.has(tid)) {
+          teacherDutyCounts.set(tid, (teacherDutyCounts.get(tid) || 0) + 1);
+        }
+        if (a.hallId && a.hallId !== 'reserve') coveredHalls.add(String(a.hallId));
+        const ex = examsForGeneration.find(e => String(e.id) === String(a.examId));
+        coveredSlots.add(`${a.date}::${a.period}::${compactTimeKey(ex?.timeRange) || 'default'}`);
+      });
+      const countsArr = Array.from(teacherDutyCounts.values());
+      const minDuties = countsArr.length > 0 ? Math.min(...countsArr) : 0;
+      const maxDuties = countsArr.length > 0 ? Math.max(...countsArr) : 0;
+      const fairnessText =
+        minDuties === maxDuties
+          ? `${minDuties} تكليف لكل أستاذ`
+          : `${minDuties}-${maxDuties} تكليف/أستاذ`;
+
+      const modeTag = groupsToUse.length === 0 ? 'توليد تلقائي من القاعات فقط • ' : '';
+      const comp = result.compliance;
+      const complianceNotes: string[] = [];
+      if (comp.uncoveredPositions > 0) complianceNotes.push(`${comp.uncoveredPositions} مكان شاغر لنقص الأساتذة`);
+      if (comp.ownSubjectPeriodViolations > 0) complianceNotes.push(`${comp.ownSubjectPeriodViolations} تداخل امتحان المادة`);
+      if (comp.specialtyViolations > 0) complianceNotes.push(`${comp.specialtyViolations} حراسة نفس التخصص`);
+      if (comp.maxOnePerDayViolations > 0) complianceNotes.push(`${comp.maxOnePerDayViolations} تكليف إضافي بنفس اليوم`);
+      if (comp.oneDayOffViolations > 0) complianceNotes.push(`${comp.oneDayOffViolations} أستاذ بدون يوم راحة`);
+
+      const rulesTag = comp.isFullyCompliant
+        ? ' • ضوابط التوزيع مطبّقة 100%'
+        : complianceNotes.length > 0
+        ? ` • تنبيه الضوابط (لنقص التعداد): ${complianceNotes.join('، ')}`
+        : '';
+
+      if (comp.isFullyCompliant) {
+        toast.success(
+          `تم توليد التوزيع الشامل (${modeTag}${newAssignmentsWithIds.length} تكليف • ${coveredHalls.size}/${eligibleHallsForGen.length} قاعة • ${coveredSlots.size} فترة • ${fairnessText}${rulesTag})`
+        );
+      } else {
+        toast(
+          `تم توليد التوزيع (${modeTag}${newAssignmentsWithIds.length} تكليف • ${coveredHalls.size}/${eligibleHallsForGen.length} قاعة • ${coveredSlots.size} فترة • ${fairnessText}${rulesTag})`,
+          { icon: '⚠️', duration: 6000 }
+        );
+      }
     } catch (error) {
       console.error(error);
       toast.error('حدث خطأ أثناء التوليد');
@@ -1168,7 +1490,7 @@ export default function AllocationPage() {
       }
       html = generateConvocationsHtml(cards, settings);
     } else if (docType === 'halls') {
-      html = generateHallTimetableHtml(halls, resolvedActiveExams, assignments, teachers, settings);
+      html = generateHallTimetableHtml(activeHallsForSession, resolvedActiveExams, assignments, teachers, settings);
     } else if (docType === 'master') {
       html = generateMasterGridHtml(teachers, resolvedActiveExams, assignments, halls, settings);
     } else if (docType === 'daily_sign') {
@@ -1375,6 +1697,9 @@ export default function AllocationPage() {
           >
             <Sliders size={17} />
             <span>شروط وضوابط التوزيع</span>
+            <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-black">
+              {activeRulesCount}/4
+            </span>
           </button>
 
           <button 
@@ -2012,6 +2337,11 @@ export default function AllocationPage() {
                             <td className="p-3 font-mono text-cyan-400 font-bold">{t.id || '-'}</td>
                             <td className="p-3 font-black text-white">
                               <span className={t.isExempt ? 'line-through text-slate-400' : ''}>{t.name}</span>
+                              {isBelhiaYacine(t.name) && (
+                                <span className="mr-2 text-[10px] bg-teal-500/20 text-teal-300 border border-teal-500/40 px-2 py-0.5 rounded-full font-bold">
+                                  راحة: الأحد أو الخميس
+                                </span>
+                              )}
                               {isDemo && (
                                 <span className="mr-2 text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-full font-bold">
                                   بيانات تجريبية
@@ -2122,12 +2452,42 @@ export default function AllocationPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs font-bold">
+          <div className="flex items-center gap-2 text-xs font-bold flex-wrap">
             <span className="px-3 py-1 rounded-xl bg-[#091021] border border-slate-700 text-slate-300">
               الاختبارات المختارة: <strong className="text-cyan-300">{selectedExamsForGen.length}</strong>
             </span>
             <span className="px-3 py-1 rounded-xl bg-[#091021] border border-slate-700 text-slate-300">
               الأساتذة المختارون: <strong className="text-emerald-300">{selectedTeachersForGen.length}</strong> / {availableTeachers.length}
+            </span>
+            <span className="px-3 py-1 rounded-xl bg-[#091021] border border-slate-700 text-slate-300">
+              القاعات المعنية: <strong className="text-amber-300">{halls.filter(h => doesHallMatchGenerationLevels(h, generationLevels)).length}</strong>
+              {halls.some(h => getHallAssignedLevel(h) !== 'all') && (
+                <span className="text-cyan-300 mr-1.5">
+                  ({['first', 'second', 'first_second', 'third']
+                    .map(lvl => {
+                      const cnt = halls.filter(h => getHallAssignedLevel(h) === lvl).length;
+                      const label =
+                        lvl === 'first' ? '1ثا' : lvl === 'second' ? '2ثا' : lvl === 'first_second' ? '1و2ثا' : '3ثا';
+                      return cnt > 0 ? `${label}: ${cnt}` : '';
+                    })
+                    .filter(Boolean)
+                    .join(' • ')})
+                </span>
+              )}
+              {examGroups.length === 0 && halls.length > 0 && (
+                <span className="text-cyan-300 mr-1.5">• توليد من القاعات فقط</span>
+              )}
+              {(() => {
+                const oneCount = halls.filter(h => Number(h.proctorsCount) === 1).length;
+                const customCount = halls.filter(h => Number(h.proctorsCount) >= 1).length;
+                if (oneCount > 0) {
+                  return <span className="text-amber-300 mr-1.5">• {oneCount} قاعة بحارس واحد</span>;
+                }
+                if (customCount > 0) {
+                  return <span className="text-emerald-300 mr-1.5">• {customCount} قاعة مخصصة</span>;
+                }
+                return null;
+              })()}
             </span>
           </div>
         </div>
@@ -2729,11 +3089,15 @@ export default function AllocationPage() {
                       onChange={(e) => handleChangeHall(e.target.value)}
                       className="flex-1 bg-[#091021] border border-slate-600 rounded-xl p-2 text-white font-bold"
                     >
-                      {halls.map(h => (
-                        <option key={h.id} value={h.id}>
-                          {h.name.includes('قاعة') ? h.name : `قاعة ${h.name}`}
-                        </option>
-                      ))}
+                      {halls.map(h => {
+                        const lvl = getHallAssignedLevel(h);
+                        const lvlTag = lvl !== 'all' ? ` (${getHallLevelShortTag(lvl)})` : '';
+                        return (
+                          <option key={h.id} value={h.id}>
+                            {(h.name.includes('قاعة') ? h.name : `قاعة ${h.name}`) + lvlTag}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
                 )}
@@ -2747,6 +3111,7 @@ export default function AllocationPage() {
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                   {teachers.filter(t => {
                     if (t.id === cellTarget.teacher.id || t.isExempt) return false;
+                    if (isTeacherAbsentForSlot(t, cellTarget.exam.date, cellTarget.exam.period)) return false;
                     const targetTimeRange = resolveExamEffectiveTimeRange(cellTarget.exam, systemSettings);
                     const isBusy = assignments.some(a => {
                       if (a.teacherId !== t.id || a.date !== cellTarget.exam.date || a.period !== cellTarget.exam.period) return false;
@@ -2758,7 +3123,8 @@ export default function AllocationPage() {
                     return !isBusy;
                   }).map(candidate => {
                     const candidateAssignments = assignments.filter(a => String(a.teacherId) === String(candidate.id));
-                    const isSameSub = candidate.specialty === cellTarget.exam.subject || cellTarget.exam.subject.includes(candidate.specialty);
+                    const isSameSub = isSameSubject(candidate.specialty, cellTarget.exam.subject);
+                    const hasSameDay = maxOnePerDay && candidateAssignments.some(a => a.date === cellTarget.exam.date);
                     return (
                       <div 
                         key={candidate.id}
@@ -2770,6 +3136,7 @@ export default function AllocationPage() {
                           <div className="text-[11px] text-slate-400">
                             تخصص: {candidate.specialty}
                             {isSameSub && <span className="text-amber-400 mr-1.5">(نفس مادة الاختبار)</span>}
+                            {hasSameDay && <span className="text-rose-400 mr-1.5">(لديه حراسة بنفس اليوم)</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
@@ -2878,6 +3245,7 @@ export default function AllocationPage() {
                     <option value="">-- اختر أستاذاً متاحاً --</option>
                     {teachers.filter(t => {
                       if (t.isExempt) return false;
+                      if (isTeacherAbsentForSlot(t, assignEmptyTarget.date, assignEmptyTarget.period)) return false;
                       const targetTimeRange = resolveExamEffectiveTimeRange(assignEmptyTarget.exam, systemSettings);
                       const isBusy = assignments.some(a => {
                         if (a.teacherId !== t.id || a.date !== assignEmptyTarget.date || a.period !== assignEmptyTarget.period) return false;
@@ -2887,11 +3255,16 @@ export default function AllocationPage() {
                         return doTimeRangesOverlap(assignedTime, targetTimeRange);
                       });
                       return !isBusy;
-                    }).map(t => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.specialty})
-                      </option>
-                    ))}
+                    }).map(t => {
+                      const sameSub = isSameSubject(t.specialty, assignEmptyTarget.exam.subject);
+                      const sameDay = maxOnePerDay && assignments.some(a => String(a.teacherId) === String(t.id) && a.date === assignEmptyTarget.date);
+                      const notes = [sameSub ? 'نفس المادة' : '', sameDay ? 'نفس اليوم' : ''].filter(Boolean).join(' • ');
+                      return (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({t.specialty}){notes ? ` — [${notes}]` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 )}
               </div>
@@ -2910,11 +3283,15 @@ export default function AllocationPage() {
                     className="w-full bg-[#091021] border border-slate-700 rounded-xl p-2.5 text-white font-bold"
                   >
                     <option value="reserve">🛡️ حارس احتياط لهذه الفترة</option>
-                    {halls.map(h => (
-                      <option key={h.id} value={h.id}>
-                        {h.name.includes('قاعة') ? h.name : `قاعة ${h.name}`}
-                      </option>
-                    ))}
+                    {halls.map(h => {
+                      const lvl = getHallAssignedLevel(h);
+                      const lvlTag = lvl !== 'all' ? ` (${getHallLevelShortTag(lvl)})` : '';
+                      return (
+                        <option key={h.id} value={h.id}>
+                          {(h.name.includes('قاعة') ? h.name : `قاعة ${h.name}`) + lvlTag}
+                        </option>
+                      );
+                    })}
                   </select>
                 )}
               </div>
@@ -3073,6 +3450,11 @@ export default function AllocationPage() {
                         </>
                       ) : (
                         <>
+                          {isBelhiaYacine(teacher.name) && (
+                            <span className="text-xs px-3.5 py-1 rounded-full font-bold bg-teal-500/20 text-teal-300 border border-teal-500/40">
+                              راحة: الأحد أو الخميس
+                            </span>
+                          )}
                           <span className={`text-xs px-3.5 py-1 rounded-full font-bold ${
                             assignedSubjectsActive.length > 0 
                               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' 
@@ -3241,11 +3623,11 @@ export default function AllocationPage() {
                   <th className="border border-slate-800 p-2 w-10">#</th>
                   <th className="border border-slate-800 p-2 text-right w-44">اسم ولقب الأستاذ</th>
                   <th className="border border-slate-800 p-2 text-right w-32">التخصص</th>
-                  {activeExams.map(ex => (
-                    <th key={ex.id} className="border border-slate-800 p-2 min-w-[115px]">
-                      <div className="font-bold text-white">{ex.subject}</div>
-                      <div className="text-[10px] text-slate-400 font-mono">{ex.date} ({ex.period === 'morning' ? 'صباح' : 'مساء'})</div>
-                      <div className="text-[10px] text-cyan-300 font-mono mt-0.5" dir="ltr">{resolveExamEffectiveTimeRange(ex, systemSettings)}</div>
+                  {activeTimeSlots.map(slot => (
+                    <th key={slot.key} className="border border-slate-800 p-2 min-w-[115px]">
+                      <div className="font-bold text-white">{slot.subjectsLabel}</div>
+                      <div className="text-[10px] text-slate-400 font-mono">{slot.date} ({slot.period === 'morning' ? 'صباح' : 'مساء'})</div>
+                      <div className="text-[10px] text-cyan-300 font-mono mt-0.5" dir="ltr">{slot.timeRange}</div>
                     </th>
                   ))}
                 </tr>
@@ -3256,13 +3638,13 @@ export default function AllocationPage() {
                     <td className="border border-slate-800 p-2 font-bold bg-[#091021] text-slate-400">{idx + 1}</td>
                     <td className="border border-slate-800 p-2 text-right font-bold text-white">{t.name}</td>
                     <td className="border border-slate-800 p-2 text-right text-slate-400">{t.specialty}</td>
-                    {activeExams.map(ex => {
-                      const assign = assignments.find(a => String(a.teacherId) === String(t.id) && String(a.examId) === String(ex.id));
+                    {activeTimeSlots.map(slot => {
+                      const assign = assignments.find(a => String(a.teacherId) === String(t.id) && slot.examIds.has(String(a.examId)));
                       if (!assign) {
                         return (
-                          <td key={ex.id} className="border border-slate-800 p-1 align-middle">
+                          <td key={slot.key} className="border border-slate-800 p-1 align-middle">
                             <button
-                              onClick={() => setAssignEmptyTarget({ exam: ex, date: ex.date, period: ex.period, teacher: t })}
+                              onClick={() => setAssignEmptyTarget({ exam: slot.exams[0], date: slot.date, period: slot.period, teacher: t })}
                               className="w-full p-1.5 rounded-xl text-slate-600 hover:text-cyan-400 hover:bg-[#182643] border border-transparent hover:border-slate-700 transition-all font-mono font-bold text-xs cursor-pointer"
                               title="انقر لإسناد هذا الأستاذ لحراسة هذا الاختبار"
                             >
@@ -3274,14 +3656,15 @@ export default function AllocationPage() {
                       
                       const isReserve = assign.hallId === 'reserve';
                       const hall = halls.find(h => String(h.id) === String(assign.hallId));
+                      const assignExam = slot.exams.find(e => String(e.id) === String(assign.examId)) || slot.exams[0];
                       const hallName = isReserve 
                         ? '🛡️ احتياط' 
                         : (hall ? (hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`) : 'قاعة محذوفة');
 
                       return (
-                        <td key={ex.id} className="border border-slate-800 p-1 align-middle">
+                        <td key={slot.key} className="border border-slate-800 p-1 align-middle">
                           <button
-                            onClick={() => setCellTarget({ assignment: assign, teacher: t, exam: ex, hall, isReserve })}
+                            onClick={() => setCellTarget({ assignment: assign, teacher: t, exam: assignExam, hall, isReserve })}
                             className={`w-full p-1.5 rounded-xl font-bold text-[11px] transition-all border cursor-pointer ${
                               isReserve 
                                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30' 
@@ -3308,73 +3691,106 @@ export default function AllocationPage() {
             <table className="w-full text-center border-collapse border border-slate-800 text-xs">
               <thead>
                 <tr className="bg-[#091021] text-slate-300 font-bold">
-                  <th className="border border-slate-800 p-2 w-36 bg-[#0d162d]">القاعة / الاختبار</th>
-                  {activeExams.map(ex => (
-                    <th key={ex.id} className="border border-slate-800 p-2 min-w-[140px]">
-                      <div className="font-bold text-white">{ex.subject}</div>
-                      <div className="text-[10px] text-slate-400">{getArabicDayName(ex.date)} {ex.date}</div>
-                      <div className="text-[10px] text-cyan-300 font-mono mt-0.5" dir="ltr">{resolveExamEffectiveTimeRange(ex, systemSettings)}</div>
+                  <th className="border border-slate-800 p-2 w-36 bg-[#0d162d]">القاعة / التوقيت</th>
+                  {activeTimeSlots.map(slot => (
+                    <th key={slot.key} className="border border-slate-800 p-2 min-w-[140px]">
+                      <div className="font-bold text-white">{slot.subjectsLabel}</div>
+                      <div className="text-[10px] text-slate-400">{getArabicDayName(slot.date)} {slot.date}</div>
+                      <div className="text-[10px] text-cyan-300 font-mono mt-0.5" dir="ltr">{slot.timeRange}</div>
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {halls.map(hall => (
-                  <tr key={hall.id} className="hover:bg-[#182643]">
-                    <td className="border border-slate-800 p-2 font-bold bg-[#091021] text-cyan-400">
-                      {hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`}
-                    </td>
-                    {activeExams.map(ex => {
-                      const hallAssigns = assignments.filter(a => String(a.hallId) === String(hall.id) && String(a.examId) === String(ex.id));
-                      return (
-                        <td key={ex.id} className="border border-slate-800 p-2 align-middle">
-                          {hallAssigns.length > 0 ? (
-                            <div className="space-y-1">
-                              {hallAssigns.map(a => {
-                                const t = teachers.find(teacher => String(teacher.id) === String(a.teacherId));
-                                return (
-                                  <div 
-                                    key={a.id}
-                                    onClick={() => t && setCellTarget({ assignment: a, teacher: t, exam: ex, hall, isReserve: false })}
-                                    className="bg-[#182643] hover:bg-purple-900/40 text-slate-200 p-1.5 rounded-xl font-bold text-[11px] cursor-pointer transition-all border border-slate-700"
-                                    title="اضغط للتعديل أو الاستبدال"
-                                  >
-                                    {t?.name || 'محذوف'}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => setAssignEmptyTarget({ exam: ex, date: ex.date, period: ex.period, hall })}
-                              className="text-slate-600 hover:text-cyan-400 hover:bg-[#182643] p-1.5 rounded-lg border border-transparent hover:border-slate-700 font-bold transition-all text-xs cursor-pointer"
-                              title="إسناد حارس لهذه القاعة"
-                            >
-                              -
-                            </button>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                {activeHallsForSession.map(hall => {
+                  const customProctors = Number(hall.proctorsCount);
+                  const hallLevel = getHallAssignedLevel(hall);
+                  const levelTagColor =
+                    hallLevel === 'first'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : hallLevel === 'second'
+                      ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                      : hallLevel === 'first_second'
+                      ? 'bg-teal-500/15 text-teal-300 border-teal-500/30'
+                      : hallLevel === 'third'
+                      ? 'bg-purple-500/15 text-purple-300 border-purple-500/30'
+                      : hallLevel === 'excluded'
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                      : 'bg-slate-700/60 text-slate-300 border-slate-600/50';
+                  return (
+                    <tr key={hall.id} className="hover:bg-[#182643]">
+                      <td className="border border-slate-800 p-2 font-bold bg-[#091021] text-cyan-400">
+                        <div>{hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`}</div>
+                        {hallLevel !== 'all' && (
+                          <span className={`inline-block mt-0.5 text-[10px] font-black px-2 py-0.5 rounded-full border ${levelTagColor}`}>
+                            {getHallLevelShortTag(hallLevel)}
+                          </span>
+                        )}
+                        {Number.isFinite(customProctors) && customProctors >= 1 && (
+                          <div
+                            className={`text-[10px] mt-0.5 font-bold ${
+                              customProctors === 1 ? 'text-amber-300' : 'text-emerald-300'
+                            }`}
+                          >
+                            {customProctors === 1 ? 'حارس واحد' : `${customProctors} حراس`}
+                          </div>
+                        )}
+                      </td>
+                      {activeTimeSlots.map(slot => {
+                        const hallAssigns = assignments.filter(a => String(a.hallId) === String(hall.id) && slot.examIds.has(String(a.examId)));
+                        const slotMatchingExam = slot.exams.find(ex => doesHallMatchExam(hall, ex)) || slot.exams[0];
+                        return (
+                          <td key={slot.key} className="border border-slate-800 p-2 align-middle">
+                            {hallAssigns.length > 0 ? (
+                              <div className="space-y-1">
+                                {hallAssigns.map(a => {
+                                  const t = teachers.find(teacher => String(teacher.id) === String(a.teacherId));
+                                  const assignExam = slot.exams.find(e => String(e.id) === String(a.examId)) || slotMatchingExam;
+                                  return (
+                                    <div 
+                                      key={a.id}
+                                      onClick={() => t && setCellTarget({ assignment: a, teacher: t, exam: assignExam, hall, isReserve: false })}
+                                      className="bg-[#182643] hover:bg-purple-900/40 text-slate-200 p-1.5 rounded-xl font-bold text-[11px] cursor-pointer transition-all border border-slate-700"
+                                      title="اضغط للتعديل أو الاستبدال"
+                                    >
+                                      {t?.name || 'محذوف'}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => setAssignEmptyTarget({ exam: slotMatchingExam, date: slot.date, period: slot.period, hall })}
+                                className="text-slate-600 hover:text-cyan-400 hover:bg-[#182643] p-1.5 rounded-lg border border-transparent hover:border-slate-700 font-bold transition-all text-xs cursor-pointer"
+                                title="إسناد حارس لهذه القاعة"
+                              >
+                                -
+                              </button>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
 
                 {/* Dedicated Reserve Proctors Row in Hall Matrix */}
                 <tr className="bg-[#fef3c7]/5 border-t-2 border-amber-500/50">
                   <td className="border border-slate-800 p-2 font-bold bg-[#182643] text-amber-300">
                     🛡️ حراس الاحتياط
                   </td>
-                  {activeExams.map(ex => {
-                    const reserveAssigns = assignments.filter(a => a.hallId === 'reserve' && String(a.examId) === String(ex.id));
+                  {activeTimeSlots.map(slot => {
+                    const reserveAssigns = assignments.filter(a => a.hallId === 'reserve' && slot.examIds.has(String(a.examId)));
                     return (
-                      <td key={ex.id} className="border border-slate-800 p-2 align-middle bg-amber-500/5">
+                      <td key={slot.key} className="border border-slate-800 p-2 align-middle bg-amber-500/5">
                         <div className="space-y-1">
                           {reserveAssigns.map(a => {
                             const t = teachers.find(teacher => String(teacher.id) === String(a.teacherId));
+                            const assignExam = slot.exams.find(e => String(e.id) === String(a.examId)) || slot.exams[0];
                             return (
                               <div
                                 key={a.id}
-                                onClick={() => t && setCellTarget({ assignment: a, teacher: t, exam: ex, isReserve: true })}
+                                onClick={() => t && setCellTarget({ assignment: a, teacher: t, exam: assignExam, isReserve: true })}
                                 className="bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 p-1.5 rounded-xl font-bold text-[11px] cursor-pointer transition-all border border-amber-500/30 text-center"
                                 title="حارس احتياط - اضغط للتعديل"
                               >
@@ -3383,7 +3799,7 @@ export default function AllocationPage() {
                             );
                           })}
                           <button
-                            onClick={() => setAssignEmptyTarget({ exam: ex, date: ex.date, period: ex.period, isReserve: true })}
+                            onClick={() => setAssignEmptyTarget({ exam: slot.exams[0], date: slot.date, period: slot.period, isReserve: true })}
                             className="w-full text-amber-400/70 hover:text-amber-300 hover:bg-amber-500/20 p-1 rounded-lg border border-dashed border-amber-500/30 font-bold transition-all text-[10px] cursor-pointer"
                             title="إضافة أستاذ احتياط لهذه الفترة"
                           >

@@ -45,7 +45,8 @@ db.exec(`
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     capacity INTEGER NOT NULL,
-    proctorsCount INTEGER
+    proctorsCount INTEGER,
+    assignedLevel TEXT DEFAULT 'all'
   );
 
   CREATE TABLE IF NOT EXISTS exams (
@@ -109,6 +110,7 @@ try { db.exec("ALTER TABLE students ADD COLUMN seatNumber INTEGER;"); } catch(e)
 try { db.exec("ALTER TABLE teachers ADD COLUMN isExempt INTEGER DEFAULT 0;"); } catch(e) {}
 try { db.exec("ALTER TABLE teachers ADD COLUMN exemptReason TEXT DEFAULT '';"); } catch(e) {}
 try { db.exec("ALTER TABLE halls ADD COLUMN proctorsCount INTEGER;"); } catch(e) {}
+try { db.exec("ALTER TABLE halls ADD COLUMN assignedLevel TEXT DEFAULT 'all';"); } catch(e) {}
 
 // Insert default an admin user if not exists
 const checkUser = db.prepare("SELECT * FROM accounts WHERE username = ?").get("admin");
@@ -341,12 +343,16 @@ async function startServer() {
     try {
       const count = Number(req.body.count) || 20;
       const capacity = Number(req.body.capacity) || 30;
-      const stmt = db.prepare("INSERT OR REPLACE INTO halls (id, name, capacity, proctorsCount) VALUES (?, ?, ?, ?)");
+      const stmt = db.prepare(`
+        INSERT INTO halls (id, name, capacity, proctorsCount, assignedLevel)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET name = excluded.name, capacity = excluded.capacity
+      `);
       const insertMany = db.transaction(() => {
         for (let i = 1; i <= count; i++) {
           const id = `hall_${i}`;
           const name = `القاعة ${String(i).padStart(2, '0')}`;
-          stmt.run(id, name, capacity, null);
+          stmt.run(id, name, capacity, null, 'all');
         }
       });
       insertMany();
@@ -598,8 +604,8 @@ async function startServer() {
     }
 
     const stmt = db.prepare(`
-      INSERT INTO halls (id, name, capacity, proctorsCount)
-      VALUES (?, ?, ?, ?)
+      INSERT OR REPLACE INTO halls (id, name, capacity, proctorsCount, assignedLevel)
+      VALUES (?, ?, ?, ?, ?)
     `);
 
     const insertMany = db.transaction((items) => {
@@ -609,7 +615,8 @@ async function startServer() {
           item.id || (Date.now().toString() + Math.random().toString().slice(2, 8)),
           item.name,
           Number(item.capacity) || 30,
-          Number.isFinite(pCount) && pCount >= 1 ? pCount : null
+          Number.isFinite(pCount) && pCount >= 1 ? pCount : null,
+          String(item.assignedLevel || 'all')
         );
       }
     });
@@ -840,7 +847,7 @@ async function startServer() {
       INSERT OR REPLACE INTO teachers (id, name, specialty, seniority, email, totalHours, availabilityExceptions, isExempt, exemptReason)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const insertHall = db.prepare("INSERT OR REPLACE INTO halls (id, name, capacity, proctorsCount) VALUES (?, ?, ?, ?)");
+    const insertHall = db.prepare("INSERT OR REPLACE INTO halls (id, name, capacity, proctorsCount, assignedLevel) VALUES (?, ?, ?, ?, ?)");
     const insertExam = db.prepare(`
       INSERT OR REPLACE INTO exams (id, subject, date, period, timeRange, duration, hallCount, proctorsPerHall, targetLevel, stream)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -890,7 +897,8 @@ async function startServer() {
             String(h.id || `hall_${i}`),
             String(h.name),
             Number(h.capacity) || 30,
-            Number.isFinite(pCount) && pCount >= 1 ? pCount : null
+            Number.isFinite(pCount) && pCount >= 1 ? pCount : null,
+            String(h.assignedLevel || 'all')
           );
         }
 

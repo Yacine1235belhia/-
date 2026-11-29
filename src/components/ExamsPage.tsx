@@ -43,40 +43,40 @@ const DEFAULT_DAYS: DaySchedule[] = [
     date: '2025-12-07',
     dayName: 'الأحد',
     timeSlots: [
-      { id: 't1', timeRange: '08:00 - 10:00' },
-      { id: 't2', timeRange: '10:00 - 12:00' }
+      { id: 't1', timeRange: '08:00 - 12:00' },
+      { id: 't2', timeRange: '13:00 - 17:00' }
     ]
   },
   {
     date: '2025-12-08',
     dayName: 'الإثنين',
     timeSlots: [
-      { id: 't3', timeRange: '08:00 - 10:00' },
-      { id: 't4', timeRange: '10:00 - 12:00' }
+      { id: 't3', timeRange: '08:00 - 12:00' },
+      { id: 't4', timeRange: '13:00 - 17:00' }
     ]
   },
   {
     date: '2025-12-09',
     dayName: 'الثلاثاء',
     timeSlots: [
-      { id: 't5', timeRange: '08:00 - 10:00' },
-      { id: 't6', timeRange: '10:00 - 12:00' }
+      { id: 't5', timeRange: '08:00 - 12:00' },
+      { id: 't6', timeRange: '13:00 - 17:00' }
     ]
   },
   {
     date: '2025-12-10',
     dayName: 'الأربعاء',
     timeSlots: [
-      { id: 't7', timeRange: '08:00 - 10:00' },
-      { id: 't8', timeRange: '10:00 - 12:00' }
+      { id: 't7', timeRange: '08:00 - 12:00' },
+      { id: 't8', timeRange: '13:00 - 17:00' }
     ]
   },
   {
     date: '2025-12-11',
     dayName: 'الخميس',
     timeSlots: [
-      { id: 't9', timeRange: '08:00 - 10:00' },
-      { id: 't10', timeRange: '10:00 - 12:00' }
+      { id: 't9', timeRange: '08:00 - 12:00' },
+      { id: 't10', timeRange: '13:00 - 17:00' }
     ]
   }
 ];
@@ -803,8 +803,8 @@ export default function ExamsPage() {
     const lvlCfg = getLevelConfigFromSettings(sysSettings, lvlForTiming);
     const timeRange =
       period === 'morning'
-        ? (lvlCfg.morningSlot1 || '08:00 - 10:00')
-        : (lvlCfg.afternoonSlot || '13:30 - 15:30');
+        ? (lvlCfg.morningTime || '08:00 - 12:00')
+        : (lvlCfg.afternoonTime || '13:00 - 17:00');
 
     if (!subject) {
       toast.error('يرجى كتابة أو اختيار اسم المادة');
@@ -881,7 +881,7 @@ export default function ExamsPage() {
 
   // Add Time Slot to Day
   const handleAddTimeSlot = (dayDate: string) => {
-    const defaultNewSlot = getLevelConfigFromSettings(sysSettings, activeLevel).afternoonSlot || '13:30 - 15:30';
+    const defaultNewSlot = getLevelConfigFromSettings(sysSettings, activeLevel).afternoonTime || '13:00 - 17:00';
     const updated = days.map(d => {
       if (d.date !== dayDate) return d;
       if (sysSettings?.separateLevelTimings) {
@@ -2086,8 +2086,8 @@ export default function ExamsPage() {
                         name="period"
                         className="w-full p-3 bg-[#121E36] border border-slate-700/80 rounded-xl text-white font-bold text-xs outline-none focus:border-cyan-400"
                       >
-                        <option value="morning">صباحي ({modalCfg.morningSlot1 || modalCfg.morningTime})</option>
-                        <option value="afternoon">مسائي ({modalCfg.afternoonSlot || modalCfg.afternoonTime})</option>
+                        <option value="morning">صباحي ({modalCfg.morningTime})</option>
+                        <option value="afternoon">مسائي ({modalCfg.afternoonTime || '13:00 - 17:00'})</option>
                       </select>
                     );
                   })()}

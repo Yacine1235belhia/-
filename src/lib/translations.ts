@@ -638,7 +638,61 @@ export const TRANSLATIONS: Record<string, TranslationPair> = {
   '1 حارس (حالة استثنائية)': { fr: '1 surveillant (cas exceptionnel)', en: '1 proctor (exceptional case)' },
   '1 (حارس واحد)': { fr: '1 (un seul)', en: '1 (single)' },
   'حارس واحد': { fr: '1 surveillant', en: '1 proctor' },
+  'حراسة عامة': { fr: 'Surveillance générale', en: 'General Proctoring' },
+  'حراسة القاعات': { fr: 'Surveillance des salles', en: 'Rooms Proctoring' },
+  'توليد من القاعات فقط': { fr: 'Génération par salles uniquement', en: 'Halls-Only Mode' },
+  'توليد تلقائي من القاعات فقط': { fr: 'Génération auto par salles uniquement', en: 'Auto Halls-Only Generation' },
+  'قاعة بحارس واحد': { fr: 'salle à 1 surveillant', en: 'room(s) with 1 proctor' },
+  'قاعة مخصصة': { fr: 'salle(s) personnalisée(s)', en: 'custom room(s)' },
+  'القاعة / التوقيت': { fr: 'Salle / Horaire', en: 'Room / Time Slot' },
   'خطأ في تحديث عدد الحراس': { fr: 'Erreur lors de la mise à jour des surveillants', en: 'Error updating proctor count' },
+  'الفترة الصباحية': { fr: 'Période du matin', en: 'Morning Period' },
+  'الفترة المسائية': { fr: "Période de l'après-midi", en: 'Afternoon Period' },
+  'إرجاع التوقيت القياسي': { fr: 'Rétablir horaire standard', en: 'Reset Standard Timing' },
+  'ضوابط التوزيع مطبّقة 100%': { fr: 'Règles respectées à 100%', en: '100% Rule Compliance' },
+  '(نفس مادة الاختبار)': { fr: '(Même matière)', en: '(Same Subject)' },
+  '(لديه حراسة بنفس اليوم)': { fr: '(Déjà affecté ce jour)', en: '(Already Assigned Today)' },
+  'نفس المادة': { fr: 'Même matière', en: 'Same Subject' },
+  'نفس اليوم': { fr: 'Même jour', en: 'Same Day' },
+  'تحديد قاعات الامتحان حسب المستوى': { fr: 'Affecter les salles par niveau', en: 'Assign Exam Rooms by Grade Level' },
+  'حدد القاعات المخصصة لكل سنة دراسية (مثلاً: من القاعة 1 إلى 10 للسنة الأولى، ومن 11 إلى 20 للسنة الثانية) لضمان ظهورها في جدول التوزيع': {
+    fr: 'Définissez les salles par niveau (ex. Salles 1 à 10 pour 1AS, 11 à 20 pour 2AS) pour garantir leur inclusion dans le planning.',
+    en: 'Assign rooms per grade level (e.g., Rooms 1-10 for 1st Yr, 11-20 for 2nd Yr) to ensure inclusion in the allocation schedule.'
+  },
+  'من القاعة:': { fr: 'De la salle :', en: 'From Room:' },
+  'إلى القاعة:': { fr: 'À la salle :', en: 'To Room:' },
+  'المستوى المخصص:': { fr: 'Niveau assigné :', en: 'Assigned Level:' },
+  'المستوى المخصص للامتحان': { fr: "Niveau d'examen assigné", en: 'Assigned Exam Level' },
+  'إرجاع الكل مشتركة': { fr: 'Tout réinitialiser (Partagé)', en: 'Reset All to Shared' },
+  'مشتركة (جميع المستويات)': { fr: 'Partagée (Tous niveaux)', en: 'Shared (All Levels)' },
+  'مشتركة (الكل)': { fr: 'Partagée (Tous)', en: 'Shared (All)' },
+  'السنة الأولى (1ثا)': { fr: '1ère Année (1AS)', en: '1st Year (1AS)' },
+  'السنة الثانية (2ثا)': { fr: '2ème Année (2AS)', en: '2nd Year (2AS)' },
+  'السنة الثالثة (3ثا)': { fr: '3ème Année (3AS)', en: '3rd Year (3AS)' },
+  'مستبعدة (لا تجرى فيها امتحانات)': { fr: 'Exclue (aucun examen)', en: 'Excluded (No Exams)' },
+  'مستبعدة': { fr: 'Exclue', en: 'Excluded' },
+  'مستبعدة من الامتحان والحراسة': { fr: 'Exclue des examens et surveillances', en: 'Excluded from exams and proctoring' },
+  'القاعات المعنية:': { fr: 'Salles concernées :', en: 'Targeted Rooms:' },
+  'المستوى:': { fr: 'Niveau :', en: 'Level:' },
+  'الأولى والثانية معاً (1و2ثا)': { fr: '1ère & 2ème Années (1&2AS)', en: '1st & 2nd Years (1&2AS)' },
+  '1و2ثا': { fr: '1&2AS', en: '1&2AS' },
+  'دمج فوجين في قاعة واحدة وتوقيت واحد (مثل: أولى + ثانية)': {
+    fr: 'Fusionner deux groupes dans une même salle et un même horaire (ex. 1AS + 2AS)',
+    en: 'Merge Two Cohorts into One Hall & One Timing (e.g. 1st + 2nd Yr)'
+  },
+  'اختر فوجاً أول وفوجاً ثانياً ليُجرى امتحانهما في قاعة واحدة وبتوقيت امتحان موحّد، مع استبعاد القاعة الفارغة تلقائياً.': {
+    fr: 'Sélectionnez deux groupes pour passer leur examen dans une même salle avec un horaire unifié, en excluant automatiquement la salle libérée.',
+    en: 'Select two cohorts to take their exam in one shared hall with a unified timing, automatically excluding the vacated hall.'
+  },
+  'الفوج الأول:': { fr: 'Premier groupe :', en: 'First Cohort:' },
+  'الفوج الثاني:': { fr: 'Deuxième groupe :', en: 'Second Cohort:' },
+  'القاعة الموحدة للامتحان:': { fr: 'Salle unifiée :', en: 'Unified Exam Hall:' },
+  'استبعاد القاعة الفارغة بعد الدمج من جدول الحراسة': {
+    fr: 'Exclure la salle libérée du planning de surveillance',
+    en: 'Exclude vacated hall from proctoring schedule'
+  },
+  'دمج في قاعة وتوقيت واحد': { fr: 'Fusionner (1 salle & 1 horaire)', en: 'Merge into One Hall & Timing' },
+  'مدمج في القاعة مع فوج آخر': { fr: 'Fusionné dans la salle avec un autre groupe', en: 'Merged in hall with another cohort' },
 };
 
 // Fragment translations for JSX interpolated text nodes (e.g. `1. قاعات الامتحان ({count})`)

@@ -1,6 +1,6 @@
 import { Teacher, Exam, Hall, Assignment } from '../types';
 import { AppLanguage, translateArabicText } from '../lib/translations';
-import { buildTeacherScheduleRows, compactTimeKey } from '../lib/timings';
+import { buildTeacherScheduleRows, compactTimeKey, parseTimeRangeToMinutes } from '../lib/timings';
 
 export interface PrintSettings {
   institutionName: string;
@@ -199,6 +199,65 @@ export function generateConvocationsHtml(
   return wrapHtmlPage(pagesHtml, `استدعاءات الحراسة (${cards.length} استدعاء)`, 'A4 portrait');
 }
 
+interface PrintTimeSlot {
+  key: string;
+  date: string;
+  period: 'morning' | 'afternoon';
+  timeRange: string;
+  subjectsLabel: string;
+  exams: Exam[];
+  examIds: Set<string>;
+}
+
+function groupExamsByTimeSlot(exams: Exam[], settings: PrintSettings): PrintTimeSlot[] {
+  const map = new Map<string, PrintTimeSlot>();
+
+  exams.forEach(ex => {
+    const tStr = ex.timeRange || (ex.period === 'morning' ? settings.morningTime : settings.afternoonTime);
+    const tKey = compactTimeKey(tStr) || 'default';
+    const key = `${ex.date}::${ex.period}::${tKey}`;
+
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        date: ex.date,
+        period: ex.period === 'afternoon' ? 'afternoon' : 'morning',
+        timeRange: tStr,
+        subjectsLabel: ex.subject || 'حراسة القاعات',
+        exams: [ex],
+        examIds: new Set(ex.id ? [String(ex.id)] : []),
+      });
+    } else {
+      const slot = map.get(key)!;
+      slot.exams.push(ex);
+      if (ex.id) slot.examIds.add(String(ex.id));
+    }
+  });
+
+  const slots = Array.from(map.values()).map(slot => {
+    const subs = Array.from(new Set(slot.exams.map(e => e.subject).filter(Boolean)));
+    let subjectsLabel = 'حراسة القاعات';
+    if (subs.length === 1) {
+      subjectsLabel = subs[0];
+    } else if (subs.length === 2) {
+      subjectsLabel = subs.join(' / ');
+    } else if (subs.length > 2) {
+      subjectsLabel = `${subs.slice(0, 2).join(' / ')} +${subs.length - 2}`;
+    }
+    return { ...slot, subjectsLabel };
+  });
+
+  return slots.sort((a, b) => {
+    const dComp = a.date.localeCompare(b.date);
+    if (dComp !== 0) return dComp;
+    if (a.period !== b.period) return a.period === 'morning' ? -1 : 1;
+    const pA = parseTimeRangeToMinutes(a.timeRange);
+    const pB = parseTimeRangeToMinutes(b.timeRange);
+    if (pA && pB && pA.start !== pB.start) return pA.start - pB.start;
+    return a.timeRange.localeCompare(b.timeRange);
+  });
+}
+
 // 2. Hall Proctoring Timetable (جدول توزيع الأساتذة على القاعات - صفحة واحدة A4 Landscape)
 export function generateHallTimetableHtml(
   halls: Hall[],
@@ -207,34 +266,45 @@ export function generateHallTimetableHtml(
   teachers: Teacher[],
   settings: PrintSettings
 ): string {
-  const sortedExams = [...exams].sort((a, b) => {
-    const dComp = a.date.localeCompare(b.date);
-    if (dComp !== 0) return dComp;
-    return a.period === 'morning' ? -1 : 1;
-  });
+  const timeSlots = groupExamsByTimeSlot(exams, settings);
 
   // Calculate compact dynamic font size & cell padding based on hall count
   const hallCount = halls.length;
-  const examCount = sortedExams.length;
 
   const fontSize = hallCount > 18 ? '7.5pt' : (hallCount > 12 ? '8.5pt' : '9.5pt');
   const subFontSize = hallCount > 18 ? '6.5pt' : '7.5pt';
   const cellPadding = hallCount > 18 ? '1.5px 2px' : '3px 4px';
 
-  let thExams = sortedExams.map(e => {
-    const tStr = e.timeRange || (e.period === 'morning' ? settings.morningTime : settings.afternoonTime);
-    return `
+  let thExams = timeSlots.map(slot => `
     <th style="border:1px solid #000; padding:${cellPadding}; background:#f1f5f9; text-align:center; vertical-align:middle;">
-      <div style="font-weight:bold; font-size:${fontSize};">${e.subject}</div>
-      <div style="font-size:${subFontSize}; color:#334155; font-weight:600;">${getArabicDayName(e.date)} ${e.date} (${e.period === 'morning' ? 'صباح' : 'مساء'})</div>
-      <div style="font-size:${subFontSize}; color:#0369a1; font-family:monospace; font-weight:700;" dir="ltr">${tStr}</div>
+      <div style="font-weight:bold; font-size:${fontSize};">${slot.subjectsLabel}</div>
+      <div style="font-size:${subFontSize}; color:#334155; font-weight:600;">${getArabicDayName(slot.date)} ${slot.date} (${slot.period === 'morning' ? 'صباح' : 'مساء'})</div>
+      <div style="font-size:${subFontSize}; color:#0369a1; font-family:monospace; font-weight:700;" dir="ltr">${slot.timeRange}</div>
     </th>
-  `;
-  }).join('');
+  `).join('');
 
   let rowsHtml = halls.map(hall => {
-    let cells = sortedExams.map(exam => {
-      const hallAssigns = assignments.filter(a => String(a.hallId) === String(hall.id) && String(a.examId) === String(exam.id));
+    const customCount = Number(hall.proctorsCount);
+    const customLabel =
+      Number.isFinite(customCount) && customCount >= 1
+        ? customCount === 1
+          ? '<div style="font-size:6.5pt; color:#b45309; font-weight:700;">(حارس واحد)</div>'
+          : `<div style="font-size:6.5pt; color:#0369a1; font-weight:700;">(${customCount} حراس)</div>`
+        : '';
+    const hallLvl = hall.assignedLevel;
+    const levelLabel =
+      hallLvl === 'first'
+        ? '<div style="font-size:6.5pt; color:#047857; font-weight:700;">(السنة الأولى 1ثا)</div>'
+        : hallLvl === 'second'
+        ? '<div style="font-size:6.5pt; color:#0369a1; font-weight:700;">(السنة الثانية 2ثا)</div>'
+        : hallLvl === 'first_second'
+        ? '<div style="font-size:6.5pt; color:#0f766e; font-weight:700;">(الأولى والثانية 1و2ثا)</div>'
+        : hallLvl === 'third'
+        ? '<div style="font-size:6.5pt; color:#6d28d9; font-weight:700;">(السنة الثالثة 3ثا)</div>'
+        : '';
+
+    let cells = timeSlots.map(slot => {
+      const hallAssigns = assignments.filter(a => String(a.hallId) === String(hall.id) && slot.examIds.has(String(a.examId)));
       const proctorNames = hallAssigns.map(a => {
         const t = teachers.find(t => String(t.id) === String(a.teacherId));
         return t ? t.name : 'غير محدد';
@@ -252,7 +322,9 @@ export function generateHallTimetableHtml(
     return `
       <tr>
         <td style="border:1px solid #000; padding:${cellPadding}; background:#f8fafc; font-weight:bold; font-size:${fontSize}; text-align:center; white-space:nowrap;">
-          ${hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`}
+          <div>${hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`}</div>
+          ${levelLabel}
+          ${customLabel}
         </td>
         ${cells}
       </tr>
@@ -260,8 +332,8 @@ export function generateHallTimetableHtml(
   }).join('');
 
   // Add Reserve Row to Hall Timetable
-  let reserveCells = sortedExams.map(exam => {
-    const reserveAssigns = assignments.filter(a => String(a.hallId) === 'reserve' && String(a.examId) === String(exam.id));
+  let reserveCells = timeSlots.map(slot => {
+    const reserveAssigns = assignments.filter(a => String(a.hallId) === 'reserve' && slot.examIds.has(String(a.examId)));
     const reserveNames = reserveAssigns.map(a => {
       const t = teachers.find(t => String(t.id) === String(a.teacherId));
       return t ? t.name : 'غير محدد';
@@ -328,14 +400,9 @@ export function generateMasterGridHtml(
   halls: Hall[],
   settings: PrintSettings
 ): string {
-  const sortedExams = [...exams].sort((a, b) => {
-    const dComp = a.date.localeCompare(b.date);
-    if (dComp !== 0) return dComp;
-    return a.period === 'morning' ? -1 : 1;
-  });
+  const timeSlots = groupExamsByTimeSlot(exams, settings);
 
   const teacherCount = teachers.length;
-  const examCount = sortedExams.length;
 
   // Auto-fit font size and padding so all teachers fit on ONE page
   const fontSize = teacherCount > 25 ? '7pt' : (teacherCount > 16 ? '8pt' : '9pt');
@@ -358,20 +425,17 @@ export function generateMasterGridHtml(
     hallColorMap[h.id || h.name] = colors[i % colors.length];
   });
 
-  let thExams = sortedExams.map(e => {
-    const tStr = e.timeRange || (e.period === 'morning' ? settings.morningTime : settings.afternoonTime);
-    return `
+  let thExams = timeSlots.map(slot => `
     <th style="border:1px solid #000; padding:${cellPadding}; background:#f1f5f9; text-align:center;">
-      <div style="font-weight:bold; font-size:${fontSize};">${e.subject}</div>
-      <div style="font-size:${subFontSize}; color:#475569;">${getArabicDayName(e.date)} ${e.date} (${e.period === 'morning' ? 'صباح' : 'مساء'})</div>
-      <div style="font-size:${subFontSize}; color:#0369a1; font-family:monospace; font-weight:700;" dir="ltr">${tStr}</div>
+      <div style="font-weight:bold; font-size:${fontSize};">${slot.subjectsLabel}</div>
+      <div style="font-size:${subFontSize}; color:#475569;">${getArabicDayName(slot.date)} ${slot.date} (${slot.period === 'morning' ? 'صباح' : 'مساء'})</div>
+      <div style="font-size:${subFontSize}; color:#0369a1; font-family:monospace; font-weight:700;" dir="ltr">${slot.timeRange}</div>
     </th>
-  `;
-  }).join('');
+  `).join('');
 
   let rowsHtml = teachers.map((t, idx) => {
-    let cells = sortedExams.map(exam => {
-      const assign = assignments.find(a => String(a.teacherId) === String(t.id) && String(a.examId) === String(exam.id));
+    let cells = timeSlots.map(slot => {
+      const assign = assignments.find(a => String(a.teacherId) === String(t.id) && slot.examIds.has(String(a.examId)));
       if (!assign) return `<td style="border:1px solid #000; padding:${cellPadding}; text-align:center; color:#cbd5e1; font-size:${fontSize};">-</td>`;
 
       if (assign.hallId === 'reserve') {

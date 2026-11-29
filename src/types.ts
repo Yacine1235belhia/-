@@ -25,11 +25,14 @@ export interface Exam {
   order?: number; // Order specified by Director of Studies (الناظر)
 }
 
+export type HallAssignedLevel = 'all' | 'first' | 'second' | 'first_second' | 'third' | 'excluded';
+
 export interface Hall {
   id?: string;
   name: string;
   capacity?: number;
   proctorsCount?: number | null;
+  assignedLevel?: HallAssignedLevel;
 }
 
 export interface Assignment {
