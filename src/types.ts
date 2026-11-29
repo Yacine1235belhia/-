@@ -102,3 +102,15 @@ export interface ExamGroup {
   studentCount?: number;
   duration?: number;
 }
+
+export interface TimeSlot {
+  id: string;
+  timeRange: string;
+}
+
+export interface DaySchedule {
+  date: string;
+  dayName: string;
+  timeSlots: TimeSlot[];
+  timeSlotsByLevel?: Partial<Record<LevelKey, TimeSlot[]>>;
+}

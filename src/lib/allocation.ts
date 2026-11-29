@@ -86,9 +86,9 @@ const SUBJECT_SYNONYM_GROUPS: string[][] = [
   ['عربيه', 'عربي', 'ادب عربي', 'لغه عربيه', 'لغه عربيه وادابها'],
   ['فرنسيه', 'فرنسي', 'لغه فرنسيه'],
   ['انجليزيه', 'انجليزي', 'انقليزيه', 'لغه انجليزيه'],
-  ['المانيه', 'الماني', 'لغه المانيه'],
-  ['اسبانيه', 'اسپانيه', 'اسباني', 'لغه اسبانيه'],
-  ['ايطاليه', 'ايطالي', 'لغه ايطاليه'],
+  ['المانيه', 'الماني', 'لغه المانيه', 'لغه اجنبيه ثالثه', 'لغه ثالثه'],
+  ['اسبانيه', 'اسپانيه', 'اسباني', 'لغه اسبانيه', 'لغه اجنبيه ثالثه', 'لغه ثالثه'],
+  ['ايطاليه', 'ايطالي', 'لغه ايطاليه', 'لغه اجنبيه ثالثه', 'لغه ثالثه'],
   ['امازيغيه', 'امازيغي', 'لغه امازيغيه'],
   ['فيزياء', 'فيزيائيه', 'علوم فيزيائيه', 'فيزياء وكيمياء'],
   ['علوم طبيعيه', 'طبيعيه', 'علوم طبيعه', 'علوم الطبيعه', 'علوم طبيعه وحياة', 'احياء', 'بيولوجيا'],
@@ -100,10 +100,10 @@ const SUBJECT_SYNONYM_GROUPS: string[][] = [
   ['تسيير مالي', 'محاسبه', 'تسيير مالي ومحاسبي', 'تسيير والمحاسبه'],
   ['اقتصاد ومناجمنت', 'اقتصاد و مناجمنت', 'اقتصاد'],
   ['قانون'],
-  ['هندسه مدنيه', 'مدنيه'],
-  ['هندسه ميكانيكيه', 'ميكانيك', 'ميكانيكيه'],
-  ['هندسه كهربائيه', 'كهرباء', 'كهربائيه'],
-  ['هندسه طرائق', 'هندسه الطرائق', 'طرائق'],
+  ['هندسه مدنيه', 'مدنيه', 'تكنولوجيا', 'هندسه'],
+  ['هندسه ميكانيكيه', 'ميكانيك', 'ميكانيكيه', 'تكنولوجيا', 'هندسه'],
+  ['هندسه كهربائيه', 'كهرباء', 'كهربائيه', 'تكنولوجيا', 'هندسه'],
+  ['هندسه طرائق', 'هندسه الطرائق', 'طرائق', 'تكنولوجيا', 'هندسه'],
   ['تربيه بدنيه', 'بدنيه', 'رياضه', 'تربيه بدنيه ورياضيه', 'رياضه بدنيه'],
   ['فنون', 'تربيه فنيه', 'رسم', 'موسيقي', 'مسرح', 'فنون سمعي بصري موسيقي مسرح رسم'],
 ];
@@ -474,9 +474,9 @@ export function generateAssignments(
     const effectiveTimeRange = representativeExam.timeRange;
 
     const isEngSubject = (sub: string) =>
-      sub.includes('هندسة') || isSameSubject('هندسة مدنية', sub) || isSameSubject('هندسة كهربائية', sub);
+      sub.includes('هندسة') || sub.includes('تكنولوجيا') || isSameSubject('هندسة مدنية', sub) || isSameSubject('هندسة كهربائية', sub) || isSameSubject('تكنولوجيا', sub);
     const isLangSubject = (sub: string) =>
-      sub.includes('ألمانية') || sub.includes('إسبانية') || sub.includes('إيطالية') || sub.includes('لغات أجنبية');
+      sub.includes('ألمانية') || sub.includes('إسبانية') || sub.includes('إيطالية') || sub.includes('لغات أجنبية') || sub.includes('لغة أجنبية ثالثة') || isSameSubject('لغة أجنبية ثالثة', sub);
 
     // Only schedule halls whose assignedLevel is active for this slot (or holding merged groups matching this slot), never 'excluded'
     const activeHallsForSlot = uniqueHalls.filter(hall => {
@@ -753,8 +753,11 @@ export function generateAssignments(
     candidates.sort((a, b) => {
       const idA = String(a.id!);
       const idB = String(b.id!);
-      const cA = teacherCount.get(idA) || 0;
-      const cB = teacherCount.get(idB) || 0;
+      const isBelhiaA = isBelhiaYacine(a.name) ? 1 : 0;
+      const isBelhiaB = isBelhiaYacine(b.name) ? 1 : 0;
+
+      const cA = (teacherCount.get(idA) || 0) + (isBelhiaA * 3);
+      const cB = (teacherCount.get(idB) || 0) + (isBelhiaB * 3);
       if (cA !== cB) return cA - cB;
 
       const hA = teacherHours.get(idA) || 0;

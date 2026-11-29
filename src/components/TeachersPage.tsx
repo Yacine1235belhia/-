@@ -109,21 +109,27 @@ export default function TeachersPage() {
       return;
     }
 
-    const restExceptions: string[] = [];
-    allDates.forEach(dateStr => {
-      const dayName = getArabicDayName(String(dateStr || ''));
-      if (dayName === 'الخميس' || dayName === 'الأحد') {
-        restExceptions.push(String(dateStr));
-        restExceptions.push(`${dateStr}-morning`);
-        restExceptions.push(`${dateStr}-afternoon`);
-      }
-    });
+    const thurDate = allDates.find(dateStr => getArabicDayName(String(dateStr || '')) === 'الخميس');
+    const sunDate = allDates.find(dateStr => getArabicDayName(String(dateStr || '')) === 'الأحد');
+    const chosenRestDate = thurDate || sunDate;
+
+    if (!chosenRestDate) {
+      toast.error('لم يتم العثور على يوم الأحد أو الخميس في جدول الامتحانات');
+      return;
+    }
+
+    const restExceptions = [
+      String(chosenRestDate),
+      `${chosenRestDate}-morning`,
+      `${chosenRestDate}-afternoon`
+    ];
 
     try {
       await api.put(`/api/teachers/${target.id}`, {
         availabilityExceptions: JSON.stringify(restExceptions)
       });
-      toast.success('تم تعيين يوم راحة (الخميس / الأحد) للأستاذ بلحية ياسين بنجاح!');
+      const dayName = getArabicDayName(String(chosenRestDate));
+      toast.success(`تم تعيين يوم راحة (${dayName}) للأستاذ بلحية ياسين بنجاح مع أقل تكليف!`);
       fetchLists();
     } catch (e) {
       toast.error('حدث خطأ أثناء تعيين يوم الراحة');

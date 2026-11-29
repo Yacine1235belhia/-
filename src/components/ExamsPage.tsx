@@ -13,6 +13,13 @@ import {
   syncExamsAndScheduleWithSettings
 } from '../lib/timings';
 import { SECONDARY_SUBJECTS, ALGERIAN_STREAMS, getOfficialSubjectsForStreamName } from '../lib/constants';
+import {
+  calculateFiveWorkingDays,
+  buildOfficialDaysSchedule,
+  buildOfficialSettings,
+  generateOfficialExams,
+  OFFICIAL_DEFAULT_START_DATE
+} from '../lib/officialTimetable';
 import { 
   Calendar as CalendarIcon, Clock, Trash2, Edit2, Plus, Users, 
   BookOpen, Upload, Download, Printer, CheckCircle, RefreshCw, 
@@ -38,48 +45,7 @@ interface DaySchedule {
   timeSlotsByLevel?: Partial<Record<LevelKey, TimeSlot[]>>;
 }
 
-const DEFAULT_DAYS: DaySchedule[] = [
-  {
-    date: '2025-12-07',
-    dayName: 'الأحد',
-    timeSlots: [
-      { id: 't1', timeRange: '08:00 - 12:00' },
-      { id: 't2', timeRange: '13:00 - 17:00' }
-    ]
-  },
-  {
-    date: '2025-12-08',
-    dayName: 'الإثنين',
-    timeSlots: [
-      { id: 't3', timeRange: '08:00 - 12:00' },
-      { id: 't4', timeRange: '13:00 - 17:00' }
-    ]
-  },
-  {
-    date: '2025-12-09',
-    dayName: 'الثلاثاء',
-    timeSlots: [
-      { id: 't5', timeRange: '08:00 - 12:00' },
-      { id: 't6', timeRange: '13:00 - 17:00' }
-    ]
-  },
-  {
-    date: '2025-12-10',
-    dayName: 'الأربعاء',
-    timeSlots: [
-      { id: 't7', timeRange: '08:00 - 12:00' },
-      { id: 't8', timeRange: '13:00 - 17:00' }
-    ]
-  },
-  {
-    date: '2025-12-11',
-    dayName: 'الخميس',
-    timeSlots: [
-      { id: 't9', timeRange: '08:00 - 12:00' },
-      { id: 't10', timeRange: '13:00 - 17:00' }
-    ]
-  }
-];
+const DEFAULT_DAYS: DaySchedule[] = buildOfficialDaysSchedule(calculateFiveWorkingDays(OFFICIAL_DEFAULT_START_DATE));
 
 export const formatLocalDate = (d: Date): string => {
   const y = d.getFullYear();
@@ -96,7 +62,7 @@ export default function ExamsPage() {
   const [activeLevel, setActiveLevel] = useState<'first' | 'second' | 'third'>('first');
   
   // Start Date
-  const [weekStartDate, setWeekStartDate] = useState<string>('2025-12-07');
+  const [weekStartDate, setWeekStartDate] = useState<string>(OFFICIAL_DEFAULT_START_DATE);
   
   // Modals
   const [isSubjectModalOpen, setIsSubjectModalOpen] = useState(false);
@@ -164,25 +130,25 @@ export default function ExamsPage() {
   // Editable Streams configuration per level
   const [levelStreams, setLevelStreams] = useState<Record<'first' | 'second' | 'third', { id: string; name: string; shortName: string }[]>>({
     first: [
-      { id: '1_common_science', name: 'أولى جذع مشترك علوم وتكنولوجيا', shortName: 'ج م ع ت' },
-      { id: '1_common_arts', name: 'أولى جذع مشترك آداب', shortName: 'ج م آ' }
+      { id: '1_common_arts', name: 'أولى جذع مشترك آداب', shortName: 'ج م آ' },
+      { id: '1_common_science', name: 'أولى جذع مشترك علوم وتكنولوجيا', shortName: 'ج م ع' }
     ],
     second: [
+      { id: '2_arts_philo', name: 'ثانية آداب وفلسفة', shortName: 'آداب وفلسفة' },
+      { id: '2_foreign_languages', name: 'ثانية لغات أجنبية', shortName: 'لغات أجنبية' },
       { id: '2_exp_sciences', name: 'ثانية علوم تجريبية', shortName: 'علوم تجريبية' },
       { id: '2_math', name: 'ثانية رياضيات', shortName: 'رياضيات' },
       { id: '2_math_tech', name: 'ثانية تقني رياضي', shortName: 'تقني رياضي' },
       { id: '2_management', name: 'ثانية تسيير واقتصاد', shortName: 'تسيير واقتصاد' },
-      { id: '2_arts_philo', name: 'ثانية آداب وفلسفة', shortName: 'آداب وفلسفة' },
-      { id: '2_foreign_languages', name: 'ثانية لغات أجنبية', shortName: 'لغات أجنبية' },
       { id: '2_arts', name: 'ثانية فنون', shortName: 'فنون' }
     ],
     third: [
+      { id: '3_arts_philo', name: 'ثالثة آداب وفلسفة', shortName: 'آداب وفلسفة' },
+      { id: '3_foreign_languages', name: 'ثالثة لغات أجنبية', shortName: 'لغات أجنبية' },
       { id: '3_exp_sciences', name: 'ثالثة علوم تجريبية', shortName: 'علوم تجريبية' },
       { id: '3_math', name: 'ثالثة رياضيات', shortName: 'رياضيات' },
       { id: '3_math_tech', name: 'ثالثة تقني رياضي', shortName: 'تقني رياضي' },
       { id: '3_management', name: 'ثالثة تسيير واقتصاد', shortName: 'تسيير واقتصاد' },
-      { id: '3_arts_philo', name: 'ثالثة آداب وفلسفة', shortName: 'آداب وفلسفة' },
-      { id: '3_foreign_languages', name: 'ثالثة لغات أجنبية', shortName: 'لغات أجنبية' },
       { id: '3_arts', name: 'ثالثة فنون', shortName: 'فنون' }
     ]
   });
@@ -191,7 +157,7 @@ export default function ExamsPage() {
   const [editingTimeSlot, setEditingTimeSlot] = useState<{ dayDate: string; timeSlotId: string; oldTimeRange: string } | null>(null);
   const [newTimeRangeInput, setNewTimeRangeInput] = useState('');
 
-  // Deduplicate exam records per level + stream + subject
+  // Deduplicate exam records per level + stream + subject + date + period
   const deduplicateExamsList = (rawList: Exam[]): Exam[] => {
     const seen = new Set<string>();
     const clean: Exam[] = [];
@@ -202,7 +168,9 @@ export default function ExamsPage() {
       const lvl = getLevelKey(e.targetLevel) || 'first';
       const st = e.stream ? e.stream.trim().toLowerCase() : 'all';
       const sub = e.subject.trim().toLowerCase();
-      const key = `${lvl}::${st}::${sub}`;
+      const dKey = (e.date || '').trim();
+      const pKey = e.period || 'morning';
+      const key = `${lvl}::${st}::${sub}::${dKey}::${pKey}`;
 
       if (seen.has(key)) {
         if (e.id) duplicateIds.push(e.id);

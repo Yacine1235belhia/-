@@ -1,4 +1,5 @@
 import { isDemoTeacher } from './constants';
+import { generateOfficialExams, buildOfficialDaysSchedule, calculateFiveWorkingDays, buildOfficialSettings } from './officialTimetable';
 
 export const getToken = () => localStorage.getItem("auth_token");
 export const setToken = (token: string) => localStorage.setItem("auth_token", token);
@@ -91,60 +92,9 @@ if (!localStorage.getItem('db_accounts')) {
 }
 
 export const getDefaultExams = () => {
-  const settings = getObjDb('settings');
-
-  const startDate = settings.examStartDate ? parseLocalDate(settings.examStartDate) : new Date();
-  const endDate = settings.examEndDate ? parseLocalDate(settings.examEndDate) : null;
-
-  const cur = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
-  const workingDays: string[] = [];
-
-  while (workingDays.length < 15) {
-    const dayOfWeek = cur.getDay();
-    if (dayOfWeek !== 5 && dayOfWeek !== 6) {
-      workingDays.push(formatLocalDate(cur));
-      if (endDate && cur >= endDate && workingDays.length >= 5) {
-        break;
-      }
-    }
-    cur.setDate(cur.getDate() + 1);
-  }
-
-  const d1 = workingDays[0] || '2025-12-07';
-  const d2 = workingDays[1] || '2025-12-08';
-  const d3 = workingDays[2] || '2025-12-09';
-  const d4 = workingDays[3] || '2025-12-10';
-
-  return [
-    { id: 'ex_1_sc_1', subject: 'الرياضيات', date: d1, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-    { id: 'ex_1_sc_2', subject: 'العلوم الإسلامية', date: d1, period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-    { id: 'ex_1_sc_3', subject: 'التاريخ والجغرافيا', date: d2, period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-    { id: 'ex_1_sc_4', subject: 'العلوم الفيزيائية', date: d3, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-    { id: 'ex_1_sc_5', subject: 'اللغة الإنجليزية', date: d3, period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-    { id: 'ex_1_sc_6', subject: 'اللغة العربية وآدابها', date: d4, period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-
-    { id: 'ex_1_ar_1', subject: 'اللغة العربية وآدابها', date: d1, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-    { id: 'ex_1_ar_2', subject: 'العلوم الإسلامية', date: d1, period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-    { id: 'ex_1_ar_3', subject: 'التاريخ والجغرافيا', date: d2, period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-    { id: 'ex_1_ar_4', subject: 'الرياضيات', date: d3, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-    { id: 'ex_1_ar_5', subject: 'اللغة الإنجليزية', date: d3, period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-    { id: 'ex_1_ar_6', subject: 'اللغة الفرنسية', date: d4, period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-
-    { id: 'ex_2_mt_1', subject: 'الرياضيات', date: d1, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-    { id: 'ex_2_mt_2', subject: 'العلوم الإسلامية', date: d1, period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-    { id: 'ex_2_mt_3', subject: 'التاريخ والجغرافيا', date: d2, period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-    { id: 'ex_2_mt_4', subject: 'العلوم الفيزيائية', date: d3, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-    { id: 'ex_2_mt_5', subject: 'اللغة الإنجليزية', date: d3, period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-
-    { id: 'ex_2_sc_1', subject: 'الرياضيات', date: d1, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية علوم تجريبية' },
-    { id: 'ex_2_sc_2', subject: 'العلوم الإسلامية', date: d1, period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية علوم تجريبية' },
-    { id: 'ex_2_sc_3', subject: 'التاريخ والجغرافيا', date: d2, period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية علوم تجريبية' },
-
-    { id: 'ex_3_sc_1', subject: 'علوم الطبيعة والحياة', date: d1, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة علوم تجريبية' },
-    { id: 'ex_3_sc_2', subject: 'العلوم الإسلامية', date: d1, period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'third', stream: 'ثالثة علوم تجريبية' },
-    { id: 'ex_3_sc_3', subject: 'الرياضيات', date: d2, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة علوم تجريبية' },
-    { id: 'ex_3_ph_1', subject: 'الفلسفة', date: d1, period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة آداب وفلسفة' },
-  ];
+  const settings = getObjDb('settings') || {};
+  const startDate = settings.examStartDate || '2026-12-06';
+  return generateOfficialExams(startDate);
 };
 
 export const getWorkspaceStatus = (): WorkspaceStatus => {
@@ -619,10 +569,21 @@ export const api = {
         }
 
         if (url === '/api/exams/reset-standard') {
-          const exams = getDefaultExams();
+          const currentSettings = getObjDb('settings') || {};
+          const startDate = data?.startDate || currentSettings.examStartDate || '2026-12-06';
+          const workingDays = calculateFiveWorkingDays(startDate);
+          const daysSchedule = buildOfficialDaysSchedule(workingDays);
+          const officialSettingsPatch = buildOfficialSettings(startDate);
+          const mergedSettings = { ...currentSettings, ...officialSettingsPatch };
+
+          setObjDb('settings', mergedSettings);
+          localStorage.setItem('hirasa_days_schedule', JSON.stringify(daysSchedule));
+
+          const exams = generateOfficialExams(startDate);
           setDb('exams', exams);
+          localStorage.setItem('hirasa_exams', JSON.stringify(exams));
           setDb('assignments', []);
-          return { success: true, exams };
+          return { success: true, exams, days: daysSchedule, settings: mergedSettings };
         }
 
         if (url === '/api/exams/delete-many') {

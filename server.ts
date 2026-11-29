@@ -8,6 +8,7 @@ import jwt from "jsonwebtoken";
 const { sign, verify } = jwt;
 import path from "path";
 import fs from "fs";
+import { generateOfficialExams, buildOfficialSettings, calculateFiveWorkingDays } from "./src/lib/officialTimetable.ts";
 
 // Initialize SQLite database
 const dbPath = path.join(process.cwd(), "database.sqlite");
@@ -675,84 +676,35 @@ async function startServer() {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
-      const standardExams = [
-        // Year 1 Science
-        { id: 'ex_1_sc_1', subject: 'الرياضيات', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-        { id: 'ex_1_sc_2', subject: 'العلوم الإسلامية', date: '2025-12-07', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-        { id: 'ex_1_sc_3', subject: 'التاريخ والجغرافيا', date: '2025-12-08', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-        { id: 'ex_1_sc_4', subject: 'العلوم الفيزيائية', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-        { id: 'ex_1_sc_5', subject: 'اللغة الإنجليزية', date: '2025-12-09', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
-        { id: 'ex_1_sc_6', subject: 'اللغة العربية وآدابها', date: '2025-12-10', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'first', stream: 'أولى جذع مشترك علوم وتكنولوجيا' },
+      let startDate = req.body?.startDate || '2026-12-06';
+      const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'examStartDate'").get();
+      if (settingsRow && settingsRow.value) {
+        try {
+          const val = JSON.parse(settingsRow.value);
+          if (typeof val === 'string' && val.trim().length === 10) startDate = val.trim();
+        } catch {}
+      }
 
-        // Year 1 Arts
-        { id: 'ex_1_ar_1', subject: 'اللغة العربية وآدابها', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-        { id: 'ex_1_ar_2', subject: 'العلوم الإسلامية', date: '2025-12-07', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-        { id: 'ex_1_ar_3', subject: 'التاريخ والجغرافيا', date: '2025-12-08', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-        { id: 'ex_1_ar_4', subject: 'الرياضيات', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-        { id: 'ex_1_ar_5', subject: 'اللغة الإنجليزية', date: '2025-12-09', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-        { id: 'ex_1_ar_6', subject: 'اللغة الفرنسية', date: '2025-12-10', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'first', stream: 'أولى جذع مشترك آداب' },
-
-        // Year 2 Streams
-        { id: 'ex_2_mt_1', subject: 'الرياضيات', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-        { id: 'ex_2_mt_2', subject: 'العلوم الإسلامية', date: '2025-12-07', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-        { id: 'ex_2_mt_3', subject: 'التاريخ والجغرافيا', date: '2025-12-08', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-        { id: 'ex_2_mt_4', subject: 'العلوم الفيزيائية', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-        { id: 'ex_2_mt_5', subject: 'اللغة الإنجليزية', date: '2025-12-09', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-        { id: 'ex_2_mt_6', subject: 'اللغة العربية وآدابها', date: '2025-12-10', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية تقني رياضي' },
-
-        { id: 'ex_2_ec_1', subject: 'الرياضيات', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية تسيير واقتصاد' },
-        { id: 'ex_2_ec_2', subject: 'العلوم الإسلامية', date: '2025-12-07', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية تسيير واقتصاد' },
-        { id: 'ex_2_ec_3', subject: 'التاريخ والجغرافيا', date: '2025-12-08', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية تسيير واقتصاد' },
-        { id: 'ex_2_ec_4', subject: 'الاقتصاد والمناجمنت', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية تسيير واقتصاد' },
-        { id: 'ex_2_ec_5', subject: 'اللغة الإنجليزية', date: '2025-12-09', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية تسيير واقتصاد' },
-        { id: 'ex_2_ec_6', subject: 'اللغة العربية وآدابها', date: '2025-12-10', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية تسيير واقتصاد' },
-
-        { id: 'ex_2_sc_1', subject: 'الرياضيات', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية علوم تجريبية' },
-        { id: 'ex_2_sc_2', subject: 'العلوم الإسلامية', date: '2025-12-07', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية علوم تجريبية' },
-        { id: 'ex_2_sc_3', subject: 'التاريخ والجغرافيا', date: '2025-12-08', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية علوم تجريبية' },
-        { id: 'ex_2_sc_4', subject: 'العلوم الفيزيائية', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية علوم تجريبية' },
-        { id: 'ex_2_sc_5', subject: 'اللغة الإنجليزية', date: '2025-12-09', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية علوم تجريبية' },
-        { id: 'ex_2_sc_6', subject: 'اللغة العربية وآدابها', date: '2025-12-10', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية علوم تجريبية' },
-
-        { id: 'ex_2_ph_1', subject: 'اللغة العربية وآدابها', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية آداب وفلسفة' },
-        { id: 'ex_2_ph_2', subject: 'العلوم الإسلامية', date: '2025-12-07', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية آداب وفلسفة' },
-        { id: 'ex_2_ph_3', subject: 'التاريخ والجغرافيا', date: '2025-12-08', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية آداب وفلسفة' },
-        { id: 'ex_2_ph_4', subject: 'الفلسفة', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية آداب وفلسفة' },
-        { id: 'ex_2_ph_5', subject: 'اللغة الإنجليزية', date: '2025-12-09', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية آداب وفلسفة' },
-        { id: 'ex_2_ph_6', subject: 'اللغة العربية وآدابها', date: '2025-12-10', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية آداب وفلسفة' },
-
-        { id: 'ex_2_fl_1', subject: 'اللغة العربية وآدابها', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية لغات أجنبية' },
-        { id: 'ex_2_fl_2', subject: 'العلوم الإسلامية', date: '2025-12-07', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية لغات أجنبية' },
-        { id: 'ex_2_fl_3', subject: 'التاريخ والجغرافيا', date: '2025-12-08', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية لغات أجنبية' },
-        { id: 'ex_2_fl_4', subject: 'لغة أجنبية ثالثة', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'second', stream: 'ثانية لغات أجنبية' },
-        { id: 'ex_2_fl_5', subject: 'اللغة الإنجليزية', date: '2025-12-09', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'second', stream: 'ثانية لغات أجنبية' },
-        { id: 'ex_2_fl_6', subject: 'الرياضيات', date: '2025-12-10', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'second', stream: 'ثانية لغات أجنبية' },
-
-        // Year 3 Bac Trial Streams
-        { id: 'ex_3_sc_1', subject: 'علوم الطبيعة والحياة', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة علوم تجريبية' },
-        { id: 'ex_3_sc_2', subject: 'العلوم الإسلامية', date: '2025-12-07', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'third', stream: 'ثالثة علوم تجريبية' },
-        { id: 'ex_3_sc_3', subject: 'الرياضيات', date: '2025-12-08', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة علوم تجريبية' },
-        { id: 'ex_3_sc_4', subject: 'العلوم الفيزيائية', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة علوم تجريبية' },
-        { id: 'ex_3_sc_5', subject: 'اللغة الفرنسية', date: '2025-12-09', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'third', stream: 'ثالثة علوم تجريبية' },
-
-        { id: 'ex_3_ph_1', subject: 'الفلسفة', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة آداب وفلسفة' },
-        { id: 'ex_3_ph_2', subject: 'اللغة العربية وآدابها', date: '2025-12-07', period: 'morning', timeRange: '10:00 - 12:00', targetLevel: 'third', stream: 'ثالثة آداب وفلسفة' },
-        { id: 'ex_3_ph_3', subject: 'التاريخ والجغرافيا', date: '2025-12-08', period: 'afternoon', timeRange: '13:30 - 15:30', targetLevel: 'third', stream: 'ثالثة آداب وفلسفة' },
-
-        { id: 'ex_3_mt_1', subject: 'التكنولوجيا', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة تقني رياضي' },
-        { id: 'ex_3_mt_2', subject: 'الرياضيات', date: '2025-12-08', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة تقني رياضي' },
-        { id: 'ex_3_mt_3', subject: 'العلوم الفيزيائية', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة تقني رياضي' },
-
-        { id: 'ex_3_ec_1', subject: 'التسيير المحاسبي والمالي', date: '2025-12-07', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة تسيير واقتصاد' },
-        { id: 'ex_3_ec_2', subject: 'الاقتصاد والمناجمنت', date: '2025-12-08', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة تسيير واقتصاد' },
-        { id: 'ex_3_ec_3', subject: 'القانون', date: '2025-12-09', period: 'morning', timeRange: '08:00 - 10:00', targetLevel: 'third', stream: 'ثالثة تسيير واقتصاد' }
-      ];
-
-      standardExams.forEach(e => {
-        stmt.run(e.id, e.subject, e.date, e.period, e.timeRange, 2, 1, 2, e.targetLevel, e.stream);
+      const standardExams = generateOfficialExams(startDate);
+      const insertMany = db.transaction((examsList) => {
+        for (const e of examsList) {
+          stmt.run(
+            e.id,
+            e.subject,
+            e.date,
+            e.period,
+            e.timeRange || '',
+            e.duration || 2,
+            e.hallCount || 1,
+            e.proctorsPerHall || 2,
+            e.targetLevel || 'first',
+            e.stream || ''
+          );
+        }
       });
+      insertMany(standardExams);
 
-      res.json({ success: true, count: standardExams.length });
+      res.json({ success: true, count: standardExams.length, exams: standardExams });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
