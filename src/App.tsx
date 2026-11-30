@@ -6,7 +6,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   LayoutDashboard, Calendar, DoorOpen, Settings as SettingsIcon, Building2,
-  BookOpen, Menu, Save, CheckCircle2, Trash2, AlertTriangle, X, Sun, Moon, Globe
+  Layers, Menu, Save, CheckCircle2, Trash2, AlertTriangle, X, Sun, Moon, Globe
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Toaster, toast } from 'react-hot-toast';
@@ -31,7 +31,7 @@ const ROLE_DISPLAY: Record<SystemRoleKey, { topLabel: string; bottomLabel: strin
 };
 
 // Components
-import ClassCouncilsPage from './components/ClassCouncilsPage';
+import ClassesAndCohortsPage from './components/ClassesAndCohortsPage';
 import ExamsPage from './components/ExamsPage';
 import HallsPage from './components/HallsPage';
 import AllocationPage from './components/AllocationPage';
@@ -199,8 +199,8 @@ export default function App() {
     { id: 'settings', label: 'معلومات المؤسسة', icon: Building2 },
     { id: 'exams', label: 'جداول الاختبارات', icon: Calendar },
     { id: 'halls', label: 'إعداد قاعات الامتحان', icon: DoorOpen },
+    { id: 'teachers', label: 'الأقسام والتفويج والقاعات', icon: Layers },
     { id: 'dashboard', label: 'ضبط جداول حراسة الأساتذة', icon: LayoutDashboard },
-    { id: 'teachers', label: 'مجالس الأقسام', icon: BookOpen },
     { id: 'preferences', label: 'الإعدادات', icon: SettingsIcon },
   ];
 
@@ -457,7 +457,7 @@ export default function App() {
               {activeTab === 'exams' && <ExamsPage />}
               {activeTab === 'halls' && <HallsPage />}
               {activeTab === 'dashboard' && <AllocationPage />}
-              {activeTab === 'teachers' && <ClassCouncilsPage onGoToProctoring={() => setActiveTab('dashboard')} />}
+              {activeTab === 'teachers' && <ClassesAndCohortsPage onGoToProctoring={() => setActiveTab('dashboard')} />}
               {activeTab === 'preferences' && <PreferencesPage />}
             </motion.div>
           </AnimatePresence>

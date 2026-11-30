@@ -12,6 +12,8 @@ import {
   doesHallMatchExam,
   doesHallMatchSession,
   doesHallMatchGenerationLevels,
+  resolveHallExamsForSlot,
+  formatHallSubjectsLabel,
   isBelhiaYacine
 } from '../lib/allocation';
 import {
@@ -709,8 +711,14 @@ export default function AllocationPage() {
         if (nextSettings.morningTime) setMorningTime(nextSettings.morningTime);
         if (nextSettings.afternoonTime) setAfternoonTime(nextSettings.afternoonTime);
       }
-      api.get('/api/exams').then((freshExams) => {
+      Promise.all([
+        api.get('/api/exams').catch(() => null),
+        api.get('/api/halls').catch(() => null),
+        api.get('/api/exam_groups').catch(() => null),
+      ]).then(([freshExams, freshHalls, freshGroups]) => {
         if (Array.isArray(freshExams)) setExams(freshExams);
+        if (Array.isArray(freshHalls)) setHalls(freshHalls);
+        if (Array.isArray(freshGroups)) setExamGroups(freshGroups);
       }).catch(console.error);
     };
 
@@ -924,19 +932,28 @@ export default function AllocationPage() {
           : 'السنوات الأولى والثانية';
 
       const resolvedPeriodHeaders = resolveProctoringPeriodHeaders(activeSession, systemSettings);
+      const effectiveTimeRange = exam
+        ? resolveExamEffectiveTimeRange(exam, systemSettings)
+        : (a.period === 'morning' ? resolvedPeriodHeaders.morningTime : resolvedPeriodHeaders.afternoonTime);
+      const hallDisplay = resolveHallDisplayForSlot(
+        String(a.hallId),
+        a.date,
+        a.period,
+        effectiveTimeRange,
+        exam
+      );
 
       return {
         'الرقم': index + 1,
         'الأستاذ': teacher?.name || 'محذوف',
         'التخصص': teacher?.specialty || 'غير محدد',
-        'المادة المكلف بحراستها': exam?.subject || 'محذوفة',
+        'المادة المكلف بحراستها': hallDisplay.subjectsLabel || exam?.subject || 'محذوفة',
+        'الأفواج المرتبطة': hallDisplay.cohortsLabel || '-',
         'المستوى': levelLabel,
         'اليوم': getArabicDayName(a.date),
         'التاريخ': a.date,
         'الفترة': a.period === 'morning' ? 'صباحي' : 'مسائي',
-        'التوقيت': exam
-          ? resolveExamEffectiveTimeRange(exam, systemSettings)
-          : (a.period === 'morning' ? resolvedPeriodHeaders.morningTime : resolvedPeriodHeaders.afternoonTime),
+        'التوقيت': effectiveTimeRange,
         'القاعة': hall?.name || 'محذوفة',
         'المدة (ساعات)': exam?.duration || 2
       };
@@ -1250,6 +1267,59 @@ export default function AllocationPage() {
     }
   };
 
+  // Resolve all co-running subjects and linked cohorts for a hall in a specific slot
+  const resolveHallDisplayForSlot = (
+    hallId: string,
+    date: string,
+    period: 'morning' | 'afternoon',
+    timeRange?: string,
+    fallbackExam?: Exam
+  ) => {
+    if (!hallId || hallId === 'reserve') {
+      return {
+        cohortsLabel: '',
+        hallExams: fallbackExam ? [fallbackExam] : [],
+        subjectsLabel: fallbackExam?.subject || 'حراسة احتياط',
+        hasGroups: false,
+        isMultiSubject: false,
+        isMixedLevels: false,
+      };
+    }
+
+    const hall = halls.find(h => String(h.id) === String(hallId));
+    const hallGroups = examGroups.filter(g => String(g.hallId || '') === String(hallId));
+    const cohortsLabel = hallGroups.map(g => g.name).filter(Boolean).join(' + ');
+
+    const targetTimeKey = timeRange ? compactTimeKey(timeRange) : '';
+    const slotExams = exams.filter(ex => {
+      if (ex.date !== date || ex.period !== period) return false;
+      if (!targetTimeKey) return true;
+      const exTimeKey = compactTimeKey(resolveExamEffectiveTimeRange(ex, systemSettings));
+      return !exTimeKey || exTimeKey === targetTimeKey;
+    });
+
+    const resolvedExams = hall ? resolveHallExamsForSlot(hall, slotExams, examGroups) : [];
+    const hallExams =
+      resolvedExams.length > 0
+        ? resolvedExams
+        : fallbackExam
+        ? [fallbackExam]
+        : [];
+
+    const subjectsLabel = formatHallSubjectsLabel(hallExams) || fallbackExam?.subject || '';
+    const distinctSubjects = new Set(hallExams.map(e => e.subject).filter(Boolean));
+    const distinctGroupLevels = new Set(hallGroups.map(g => g.level).filter(Boolean));
+
+    return {
+      cohortsLabel,
+      hallExams,
+      subjectsLabel,
+      hasGroups: hallGroups.length > 0,
+      isMultiSubject: distinctSubjects.size > 1,
+      isMixedLevels: distinctGroupLevels.size > 1 || getHallAssignedLevel(hall) === 'first_second',
+    };
+  };
+
   // Helper to compile enriched assignment objects for a teacher
   const getTeacherEnrichedAssignments = (teacherId: string, sessionFilter: SessionTab) => {
     const tAssignments = assignments.filter(a => String(a.teacherId) === String(teacherId));
@@ -1272,11 +1342,15 @@ export default function AllocationPage() {
       const timeRange = exam
         ? resolveExamEffectiveTimeRange(exam, systemSettings)
         : (a.period === 'morning' ? morningTime : afternoonTime);
+      const hallDisplay = resolveHallDisplayForSlot(String(a.hallId), a.date, a.period, timeRange, exam);
 
       return {
         ...a,
         examObj: exam,
-        subject: exam?.subject || 'مادة غير محددة',
+        hallExams: hallDisplay.hallExams,
+        subject: hallDisplay.subjectsLabel || exam?.subject || 'مادة غير محددة',
+        hallCohortsLabel: hallDisplay.cohortsLabel,
+        isMultiSubject: hallDisplay.isMultiSubject,
         duration: exam?.duration || 2,
         targetLevel: gradeLevel,
         levelLabel,
@@ -1288,6 +1362,9 @@ export default function AllocationPage() {
 
     const filtered = enriched.filter(item => {
       if (sessionFilter === 'all') return true;
+      if (item.hallExams && item.hallExams.length > 0) {
+        return item.hallExams.some(ex => doesExamMatchSession(ex, sessionFilter));
+      }
       if (!item.examObj) return false;
       return doesExamMatchSession(item.examObj, sessionFilter);
     });
@@ -1463,6 +1540,11 @@ export default function AllocationPage() {
     setShowPrintModal(false);
     const resolvedHeaders = resolveProctoringPeriodHeaders(activeSession, systemSettings);
     const resolvedSlotLists = resolveSessionSlotLists(activeSession, systemSettings, activeExams);
+    const resolvedActiveExams = activeExams.map(ex => ({
+      ...ex,
+      timeRange: resolveExamEffectiveTimeRange(ex, systemSettings)
+    }));
+
     const settings = {
       institutionName,
       wilaya,
@@ -1473,13 +1555,13 @@ export default function AllocationPage() {
       morningSlots: resolvedSlotLists.morningSlots,
       afternoonSlots: resolvedSlotLists.afternoonSlots,
       customExamTitle,
-      separateLevelTimings: Boolean(systemSettings?.separateLevelTimings)
+      separateLevelTimings: Boolean(systemSettings?.separateLevelTimings),
+      examGroups,
+      allExams: exams.map(ex => ({
+        ...ex,
+        timeRange: resolveExamEffectiveTimeRange(ex, systemSettings)
+      }))
     };
-
-    const resolvedActiveExams = activeExams.map(ex => ({
-      ...ex,
-      timeRange: resolveExamEffectiveTimeRange(ex, systemSettings)
-    }));
 
     let html = '';
     if (docType === 'convocations') {
@@ -2474,8 +2556,20 @@ export default function AllocationPage() {
                     .join(' • ')})
                 </span>
               )}
-              {examGroups.length === 0 && halls.length > 0 && (
-                <span className="text-cyan-300 mr-1.5">• توليد من القاعات فقط</span>
+              {examGroups.length > 0 ? (
+                <>
+                  <span className="text-emerald-300 mr-1.5">• {examGroups.length} فوج مرتبط بالقاعات</span>
+                  {(() => {
+                    const mixedHallsCount = halls.filter(h => getHallAssignedLevel(h) === 'first_second').length;
+                    return mixedHallsCount > 0 ? (
+                      <span className="text-teal-300 mr-1.5">• {mixedHallsCount} قاعة مدمجة 1و2ثا</span>
+                    ) : null;
+                  })()}
+                </>
+              ) : (
+                halls.length > 0 && (
+                  <span className="text-cyan-300 mr-1.5">• توليد من القاعات فقط</span>
+                )
               )}
               {(() => {
                 const oneCount = halls.filter(h => Number(h.proctorsCount) === 1).length;
@@ -3553,6 +3647,16 @@ export default function AllocationPage() {
                                                     <div className="font-extrabold text-[11px]">
                                                       {isReserve ? '🛡️ حارس احتياط' : item.hallName}
                                                     </div>
+                                                    {!isReserve && item.subject && (
+                                                      <div
+                                                        className={`text-[9.5px] font-bold mt-0.5 leading-tight ${
+                                                          item.isMultiSubject ? 'text-amber-300' : 'text-slate-200/90'
+                                                        }`}
+                                                        title={item.hallCohortsLabel || item.subject}
+                                                      >
+                                                        {item.subject}
+                                                      </div>
+                                                    )}
                                                     <div
                                                       className={`text-[10px] font-mono font-bold mt-0.5 ${
                                                         isReserve
@@ -3705,6 +3809,8 @@ export default function AllocationPage() {
                 {activeHallsForSession.map(hall => {
                   const customProctors = Number(hall.proctorsCount);
                   const hallLevel = getHallAssignedLevel(hall);
+                  const linkedGroups = examGroups.filter(g => String(g.hallId || '') === String(hall.id));
+                  const linkedGroupsLabel = linkedGroups.map(g => g.name).filter(Boolean).join(' + ');
                   const levelTagColor =
                     hallLevel === 'first'
                       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
@@ -3721,6 +3827,11 @@ export default function AllocationPage() {
                     <tr key={hall.id} className="hover:bg-[#182643]">
                       <td className="border border-slate-800 p-2 font-bold bg-[#091021] text-cyan-400">
                         <div>{hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`}</div>
+                        {linkedGroupsLabel && (
+                          <div className="text-[10px] font-bold text-slate-200 mt-0.5 leading-snug">
+                            {linkedGroupsLabel}
+                          </div>
+                        )}
                         {hallLevel !== 'all' && (
                           <span className={`inline-block mt-0.5 text-[10px] font-black px-2 py-0.5 rounded-full border ${levelTagColor}`}>
                             {getHallLevelShortTag(hallLevel)}
@@ -3738,11 +3849,28 @@ export default function AllocationPage() {
                       </td>
                       {activeTimeSlots.map(slot => {
                         const hallAssigns = assignments.filter(a => String(a.hallId) === String(hall.id) && slot.examIds.has(String(a.examId)));
-                        const slotMatchingExam = slot.exams.find(ex => doesHallMatchExam(hall, ex)) || slot.exams[0];
+                        const slotHallExams = resolveHallExamsForSlot(hall, slot.exams, examGroups);
+                        const slotSubjectsLabel = formatHallSubjectsLabel(slotHallExams);
+                        const hasNoExamInSlot = linkedGroups.length > 0 && slotHallExams.length === 0;
+                        const isMixedSlot = new Set(slotHallExams.map(e => e.subject).filter(Boolean)).size > 1;
+                        const slotMatchingExam = slotHallExams[0] || slot.exams.find(ex => doesHallMatchExam(hall, ex)) || slot.exams[0];
                         return (
                           <td key={slot.key} className="border border-slate-800 p-2 align-middle">
-                            {hallAssigns.length > 0 ? (
+                            {hasNoExamInSlot && hallAssigns.length === 0 ? (
+                              <span className="text-[10px] text-slate-500 font-bold">لا يوجد اختبار</span>
+                            ) : hallAssigns.length > 0 ? (
                               <div className="space-y-1">
+                                {slotSubjectsLabel && (
+                                  <div
+                                    className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-tight ${
+                                      isMixedSlot
+                                        ? 'bg-teal-500/15 text-teal-200 border border-teal-500/30'
+                                        : 'text-cyan-300/90'
+                                    }`}
+                                  >
+                                    {slotSubjectsLabel}
+                                  </div>
+                                )}
                                 {hallAssigns.map(a => {
                                   const t = teachers.find(teacher => String(teacher.id) === String(a.teacherId));
                                   const assignExam = slot.exams.find(e => String(e.id) === String(a.examId)) || slotMatchingExam;
@@ -3836,6 +3964,8 @@ export default function AllocationPage() {
                   const exam = exams.find(e => String(e.id) === String(item.examId));
                   const isReserve = item.hallId === 'reserve';
                   const hall = halls.find(h => String(h.id) === String(item.hallId));
+                  const effectiveTime = exam ? resolveExamEffectiveTimeRange(exam, systemSettings) : (item.period === 'morning' ? displayMorningHeader : displayAfternoonHeader);
+                  const hallDisplay = resolveHallDisplayForSlot(String(item.hallId), item.date, item.period, effectiveTime, exam);
 
                   return (
                     <tr 
@@ -3847,12 +3977,14 @@ export default function AllocationPage() {
                       <td className="p-3 text-center font-bold text-slate-500">{idx + 1}</td>
                       <td className="p-3 font-bold text-white">{teacher?.name || 'محذوف'}</td>
                       <td className="p-3 text-slate-400">{teacher?.specialty || 'غير محدد'}</td>
-                      <td className="p-3 font-bold text-cyan-400">{exam?.subject || 'محذوف'}</td>
+                      <td className="p-3 font-bold text-cyan-400">
+                        <div>{hallDisplay.subjectsLabel || exam?.subject || 'محذوف'}</div>
+                      </td>
                       <td className="p-3 font-bold text-slate-200">{getArabicDayName(item.date)} ({item.date})</td>
                       <td className="p-3 text-slate-300">
                         <div>{item.period === 'morning' ? 'صباحي' : 'مسائي'}</div>
                         <div className="text-[11px] font-mono text-cyan-300" dir="ltr">
-                          {exam ? resolveExamEffectiveTimeRange(exam, systemSettings) : (item.period === 'morning' ? displayMorningHeader : displayAfternoonHeader)}
+                          {effectiveTime}
                         </div>
                       </td>
                       <td className="p-3 font-bold">
@@ -3862,10 +3994,17 @@ export default function AllocationPage() {
                             حارس احتياط
                           </span>
                         ) : (
-                          <span className="text-emerald-400 flex items-center gap-1">
-                            <DoorOpen size={14} className="text-emerald-400" />
-                            {hall?.name ? (hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`) : 'محذوفة'}
-                          </span>
+                          <div>
+                            <span className="text-emerald-400 flex items-center gap-1">
+                              <DoorOpen size={14} className="text-emerald-400" />
+                              {hall?.name ? (hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`) : 'محذوفة'}
+                            </span>
+                            {hallDisplay.cohortsLabel && (
+                              <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+                                {hallDisplay.cohortsLabel}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
                     </tr>

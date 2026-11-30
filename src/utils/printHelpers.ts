@@ -1,6 +1,7 @@
-import { Teacher, Exam, Hall, Assignment } from '../types';
+import { Teacher, Exam, Hall, Assignment, ExamGroup } from '../types';
 import { AppLanguage, translateArabicText } from '../lib/translations';
 import { buildTeacherScheduleRows, compactTimeKey, parseTimeRangeToMinutes } from '../lib/timings';
+import { resolveHallExamsForSlot, formatHallSubjectsLabel } from '../lib/allocation';
 
 export interface PrintSettings {
   institutionName: string;
@@ -13,6 +14,8 @@ export interface PrintSettings {
   afternoonSlots?: string[];
   customExamTitle?: string;
   separateLevelTimings?: boolean;
+  examGroups?: ExamGroup[];
+  allExams?: Exam[];
 }
 
 export function getArabicDayName(dateStr: string): string {
@@ -283,6 +286,8 @@ export function generateHallTimetableHtml(
     </th>
   `).join('');
 
+  const allGroups = settings.examGroups || [];
+
   let rowsHtml = halls.map(hall => {
     const customCount = Number(hall.proctorsCount);
     const customLabel =
@@ -303,6 +308,11 @@ export function generateHallTimetableHtml(
         ? '<div style="font-size:6.5pt; color:#6d28d9; font-weight:700;">(السنة الثالثة 3ثا)</div>'
         : '';
 
+    const hallLinkedGroups = allGroups.filter(g => String(g.hallId || '') === String(hall.id));
+    const cohortsLine = hallLinkedGroups.length > 0
+      ? `<div style="font-size:6.2pt; color:#0f172a; font-weight:700; white-space:normal; line-height:1.25; margin-top:1px;">${hallLinkedGroups.map(g => g.name).filter(Boolean).join(' + ')}</div>`
+      : '';
+
     let cells = timeSlots.map(slot => {
       const hallAssigns = assignments.filter(a => String(a.hallId) === String(hall.id) && slot.examIds.has(String(a.examId)));
       const proctorNames = hallAssigns.map(a => {
@@ -310,10 +320,21 @@ export function generateHallTimetableHtml(
         return t ? t.name : 'غير محدد';
       });
 
+      const slotHallExams = allGroups.length > 0 ? resolveHallExamsForSlot(hall, slot.exams, allGroups) : [];
+      const hasNoExam = hallLinkedGroups.length > 0 && slotHallExams.length === 0;
+      const hallSubjects = slotHallExams.length > 0 ? formatHallSubjectsLabel(slotHallExams) : '';
+      const distinctSlotSubs = new Set(slot.exams.map(e => e.subject).filter(Boolean));
+      const showSubjectHint = hallSubjects && (distinctSlotSubs.size > 1 || hallSubjects !== slot.subjectsLabel);
+
       return `
         <td style="border:1px solid #000; padding:${cellPadding}; font-size:${fontSize}; vertical-align:middle; text-align:center;">
+          ${showSubjectHint && proctorNames.length > 0
+            ? `<div style="font-size:6pt; color:#0369a1; font-weight:700; margin-bottom:1px; line-height:1.15;">${hallSubjects}</div>`
+            : ''}
           ${proctorNames.length > 0 
             ? proctorNames.map(n => `<div style="font-weight:bold; margin:1px 0; white-space:nowrap;">• ${n}</div>`).join('') 
+            : hasNoExam
+            ? '<span style="color:#94a3b8; font-size:6pt;">بدون اختبار</span>'
             : '<span style="color:#94a3b8;">-</span>'}
         </td>
       `;
@@ -323,6 +344,7 @@ export function generateHallTimetableHtml(
       <tr>
         <td style="border:1px solid #000; padding:${cellPadding}; background:#f8fafc; font-weight:bold; font-size:${fontSize}; text-align:center; white-space:nowrap;">
           <div>${hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`}</div>
+          ${cohortsLine}
           ${levelLabel}
           ${customLabel}
         </td>
@@ -515,13 +537,46 @@ export function generateDailySignSheetHtml(
   halls: Hall[],
   settings: PrintSettings
 ): string {
-  const examAssigns = assignments.filter(a => String(a.examId) === String(exam.id));
+  const timeSlot = exam.timeRange || (exam.period === 'morning' ? settings.morningTime : settings.afternoonTime);
+  const targetTimeKey = compactTimeKey(timeSlot);
+  const allGroups = settings.examGroups || [];
+  const allExams = settings.allExams || [];
+
+  const examAssigns = assignments.filter(a => {
+    if (String(a.examId) === String(exam.id)) return true;
+    if (a.date !== exam.date || a.period !== exam.period) return false;
+
+    const assignedExam = allExams.find(e => String(e.id) === String(a.examId));
+    if (assignedExam && targetTimeKey) {
+      const assignedTimeKey = compactTimeKey(
+        assignedExam.timeRange || (assignedExam.period === 'morning' ? settings.morningTime : settings.afternoonTime)
+      );
+      if (assignedTimeKey && assignedTimeKey !== targetTimeKey) return false;
+    }
+
+    if (a.hallId === 'reserve') {
+      return allExams.length > 0;
+    }
+
+    if (allGroups.length > 0) {
+      const hall = halls.find(h => String(h.id) === String(a.hallId));
+      if (hall) {
+        return resolveHallExamsForSlot(hall, [exam], allGroups).length > 0;
+      }
+    }
+    return false;
+  });
   
   // Split into Hall Proctors and Reserve Proctors
   const hallAssigns = examAssigns.filter(a => a.hallId !== 'reserve').map(a => {
     const t = teachers.find(teacher => String(teacher.id) === String(a.teacherId));
     const h = halls.find(hall => String(hall.id) === String(a.hallId));
-    return { assignment: a, teacher: t, hall: h };
+    const cohortsLabel = allGroups
+      .filter(g => String(g.hallId || '') === String(a.hallId))
+      .map(g => g.name)
+      .filter(Boolean)
+      .join(' + ');
+    return { assignment: a, teacher: t, hall: h, cohortsLabel };
   }).sort((a, b) => {
     const hA = a.hall?.name || '';
     const hB = b.hall?.name || '';
@@ -533,15 +588,14 @@ export function generateDailySignSheetHtml(
     return { assignment: a, teacher: t };
   });
 
-  const timeSlot = exam.timeRange || (exam.period === 'morning' ? settings.morningTime : settings.afternoonTime);
-
   let hallRowsHtml = hallAssigns.map((item, idx) => `
     <tr>
       <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold; font-size:10px;">${idx + 1}</td>
       <td style="border:1px solid #000; padding:4px; font-weight:bold; font-size:10.5px;">${item.teacher?.name || 'محذوف'}</td>
       <td style="border:1px solid #000; padding:4px; font-size:9.5px; color:#334155;">${item.teacher?.specialty || 'غير محدد'}</td>
       <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold; font-size:10.5px; background:#f8fafc;">
-        ${item.hall?.name ? (item.hall.name.includes('قاعة') ? item.hall.name : `قاعة ${item.hall.name}`) : 'غير محددة'}
+        <div>${item.hall?.name ? (item.hall.name.includes('قاعة') ? item.hall.name : `قاعة ${item.hall.name}`) : 'غير محددة'}</div>
+        ${item.cohortsLabel ? `<div style="font-size:8px; color:#334155; font-weight:600; margin-top:1px;">${item.cohortsLabel}</div>` : ''}
       </td>
       <td style="border:1px solid #000; padding:4px; text-align:center; font-family:monospace; font-size:9.5px;" dir="ltr">${timeSlot}</td>
       <td style="border:1px solid #000; padding:4px; height:28px;"></td>

@@ -229,7 +229,7 @@ export function getHallLevelLabel(level: HallAssignedLevel): string {
     case 'excluded':
       return 'مستبعدة (لا تجرى فيها امتحانات)';
     default:
-      return 'مشتركة (جميع المستويات)';
+      return 'غير مخصصة';
   }
 }
 
@@ -246,7 +246,7 @@ export function getHallLevelShortTag(level: HallAssignedLevel): string {
     case 'excluded':
       return 'مستبعدة';
     default:
-      return 'مشتركة';
+      return 'غير مخصصة';
   }
 }
 
@@ -304,7 +304,73 @@ export function doesHallMatchGenerationLevels(
   return levels.includes(hLvl);
 }
 
-function doesGroupMatchExam(group: ExamGroup, ex: Exam): boolean {
+type CanonicalStreamKey =
+  | 'common_science'
+  | 'common_arts'
+  | 'exp_sciences'
+  | 'math'
+  | 'math_tech'
+  | 'management'
+  | 'arts_philo'
+  | 'foreign_languages'
+  | 'arts'
+  | '';
+
+export function classifyCanonicalStreamKey(streamStr: string, levelHint?: string): CanonicalStreamKey {
+  const s = normalizeArabic(streamStr || '');
+  if (!s) return '';
+
+  // Order matters: check tech math before math; management before general economics; languages before arts
+  if (
+    s.includes('تقني') ||
+    s.includes('ت ر') ||
+    s.includes('تر') ||
+    s.includes('هندسه') ||
+    s.includes('مدنيه') ||
+    s.includes('ميكانيك') ||
+    s.includes('كهربائيه') ||
+    s.includes('طرائق')
+  ) {
+    return 'math_tech';
+  }
+  if (s.includes('لغات') || s.includes('المانيه') || s.includes('اسبانيه') || s.includes('ايطاليه')) {
+    return 'foreign_languages';
+  }
+  if (s.includes('تسيير') || s.includes('اقتصاد') || s.includes('ت اق')) {
+    return 'management';
+  }
+  if (s.includes('فنون')) {
+    return 'arts';
+  }
+  if (s.includes('رياضيات')) {
+    return 'math';
+  }
+  if (s.includes('جذع') && (s.includes('اداب') || s.includes('ا'))) {
+    return 'common_arts';
+  }
+  if (s.includes('جذع') && (s.includes('علوم') || s.includes('تكنولوجيا') || s.includes('ع'))) {
+    return 'common_science';
+  }
+  if (s.includes('ج م ا') || /^1\s*ا(\s|$|\d)/.test(s)) {
+    return 'common_arts';
+  }
+  if (s.includes('ج م ع') || /^1\s*ع(\s|$|\d)/.test(s)) {
+    return 'common_science';
+  }
+  if (s.includes('تجريبيه') || s.includes('ع ت')) {
+    return levelHint === 'first' ? 'common_science' : 'exp_sciences';
+  }
+  if (s.includes('فلسفه') || s.includes('افل') || s.includes('اداب')) {
+    return levelHint === 'first' ? 'common_arts' : 'arts_philo';
+  }
+  if (s.includes('علوم') && !s.includes('اسلاميه') && !s.includes('طبيعيه') && !s.includes('فيزيائيه')) {
+    return levelHint === 'first' ? 'common_science' : 'exp_sciences';
+  }
+
+  return '';
+}
+
+export function doesGroupMatchExam(group: ExamGroup, ex: Exam): boolean {
   const gLvl = String(group.level || '').toLowerCase();
   const eLvl = getExamLevelTag(ex);
 
@@ -324,20 +390,75 @@ function doesGroupMatchExam(group: ExamGroup, ex: Exam): boolean {
     exStream.includes('جميع الشعب') ||
     exStream.includes('كل الشعب') ||
     exStream.includes('جميع المستويات') ||
-    exStream.includes('كل المستويات')
+    exStream.includes('كل المستويات') ||
+    exStream === 'السنه الاولي ثانوي' ||
+    exStream === 'السنه الثانيه ثانوي' ||
+    exStream === 'السنه الثالثه ثانوي'
   ) {
     return true;
   }
   if (!gStream) return true;
-  if (exStream.includes(gStream) || gStream.includes(exStream)) return true;
 
-  // Handle common short names (علوم / اداب / تقني / تسيير / لغات)
-  const keywords = ['علوم', 'اداب', 'تقني', 'تسيير', 'لغات', 'رياضيات'];
-  for (const kw of keywords) {
-    if (exStream.includes(kw) && gStream.includes(kw)) return true;
+  const exKey = classifyCanonicalStreamKey(ex.stream || '', eLvl === 'first' || eLvl === 'second' || eLvl === 'third' ? eLvl : gLvl);
+  const gKey = classifyCanonicalStreamKey(group.stream || '', gLvl);
+  if (exKey && gKey) {
+    return exKey === gKey;
   }
 
+  if (exStream.includes(gStream) || gStream.includes(exStream)) return true;
+
   return false;
+}
+
+export function resolveHallExamsForSlot(
+  hall: Pick<Hall, 'id' | 'assignedLevel'> | undefined | null,
+  slotExams: Exam[],
+  examGroups: ExamGroup[]
+): Exam[] {
+  if (!slotExams || slotExams.length === 0) return [];
+  const hid = hall?.id ? String(hall.id) : '';
+  const hallGroups = hid ? examGroups.filter(g => String(g.hallId || '') === hid) : [];
+
+  if (hallGroups.length > 0) {
+    const matched = slotExams.filter(ex => hallGroups.some(g => doesGroupMatchExam(g, ex)));
+    if (matched.length > 0) return matched;
+    const isGenericSlot = slotExams.every(
+      ex => !ex.stream || normalizeArabic(ex.stream).includes('جميع') || ex.subject === 'حراسة عامة'
+    );
+    if (isGenericSlot && hall) {
+      return slotExams.filter(ex => doesHallMatchExam(hall, ex));
+    }
+    return [];
+  }
+
+  if (hall) {
+    return slotExams.filter(ex => doesHallMatchExam(hall, ex));
+  }
+  return slotExams;
+}
+
+export function formatHallSubjectsLabel(examsInHall: Exam[]): string {
+  if (!examsInHall || examsInHall.length === 0) return '';
+  const subjectsMap = new Map<string, Set<string>>();
+  examsInHall.forEach(ex => {
+    const sub = String(ex.subject || '').trim();
+    if (!sub) return;
+    if (!subjectsMap.has(sub)) subjectsMap.set(sub, new Set());
+    const lvl = getExamLevelTag(ex);
+    const shortLvl = lvl === 'first' ? '1ثا' : lvl === 'second' ? '2ثا' : lvl === 'third' ? '3ثا' : '';
+    if (shortLvl) subjectsMap.get(sub)!.add(shortLvl);
+  });
+
+  const entries = Array.from(subjectsMap.entries());
+  if (entries.length === 0) return '';
+  if (entries.length === 1) return entries[0][0];
+
+  return entries
+    .map(([sub, lvls]) => {
+      const lvlStr = Array.from(lvls).join('،');
+      return lvlStr ? `${sub} (${lvlStr})` : sub;
+    })
+    .join(' + ');
 }
 
 export function isTeacherAbsentForSlot(
@@ -478,12 +599,12 @@ export function generateAssignments(
     const isLangSubject = (sub: string) =>
       sub.includes('ألمانية') || sub.includes('إسبانية') || sub.includes('إيطالية') || sub.includes('لغات أجنبية') || sub.includes('لغة أجنبية ثالثة') || isSameSubject('لغة أجنبية ثالثة', sub);
 
-    // Only schedule halls whose assignedLevel is active for this slot (or holding merged groups matching this slot), never 'excluded'
+    // Only schedule halls whose linked examGroups (or assignedLevel when no groups are linked) match this slot, never 'excluded'
     const activeHallsForSlot = uniqueHalls.filter(hall => {
       if (getHallAssignedLevel(hall) === 'excluded') return false;
       const hallGroups = groupsByHallId.get(String(hall.id!)) || [];
       if (hallGroups.length > 0) {
-        return periodExams.some(ex => doesHallMatchExam(hall, ex) || hallGroups.some(g => doesGroupMatchExam(g, ex)));
+        return resolveHallExamsForSlot(hall, periodExams, examGroups).length > 0;
       }
       return periodExams.some(ex => doesHallMatchExam(hall, ex));
     });
@@ -493,20 +614,16 @@ export function generateAssignments(
     let usedMergedLang = false;
     let normalRoundRobinIdx = 0;
 
-    // Cover EVERY active level-matched hall in this time slot without exception
+    // Cover EVERY active level-matched / cohort-matched hall in this time slot
     activeHallsForSlot.forEach((hall, hallIdx) => {
       const hid = String(hall.id!);
       const hallGroups = groupsByHallId.get(hid) || [];
-      const hallMatchingExams = periodExams.filter(
-        ex => doesHallMatchExam(hall, ex) || (hallGroups.length > 0 && hallGroups.some(g => doesGroupMatchExam(g, ex)))
-      );
-
       let targetExams: Exam[] = [];
-      if (hallGroups.length > 0) {
-        targetExams = hallMatchingExams.filter(ex => hallGroups.some(g => doesGroupMatchExam(g, ex)));
-      }
 
-      if (targetExams.length === 0) {
+      if (hallGroups.length > 0) {
+        targetExams = resolveHallExamsForSlot(hall, periodExams, examGroups);
+      } else {
+        const hallMatchingExams = periodExams.filter(ex => doesHallMatchExam(hall, ex));
         const engExams = hallMatchingExams.filter(e => isEngSubject(e.subject));
         const langExams = hallMatchingExams.filter(e => isLangSubject(e.subject));
         const normalExams = hallMatchingExams.filter(e => !isEngSubject(e.subject) && !isLangSubject(e.subject));
@@ -524,6 +641,8 @@ export function generateAssignments(
           targetExams = [hallMatchingExams[hallIdx % hallMatchingExams.length]];
         }
       }
+
+      if (targetExams.length === 0) return;
 
       const primaryExam = targetExams[0];
       const hallSubjects = Array.from(new Set(targetExams.map(e => e.subject).filter(Boolean)));

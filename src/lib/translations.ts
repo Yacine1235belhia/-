@@ -24,6 +24,7 @@ export const TRANSLATIONS: Record<string, TranslationPair> = {
   'إعداد قاعات الامتحان': { fr: "Salles d'examen", en: 'Exam Rooms' },
   'ضبط جداول حراسة الأساتذة': { fr: 'Surveillances des enseignants', en: 'Proctoring Schedules' },
   'مجالس الأقسام': { fr: 'Conseils de classe', en: 'Class Councils' },
+  'الأقسام والتفويج والقاعات': { fr: 'Classes, Groupes & Salles', en: 'Classes, Cohorts & Rooms' },
   'الإعدادات': { fr: 'Paramètres', en: 'Settings' },
 
   // Top Header, Save & Offline Status
@@ -693,6 +694,40 @@ export const TRANSLATIONS: Record<string, TranslationPair> = {
   },
   'دمج في قاعة وتوقيت واحد': { fr: 'Fusionner (1 salle & 1 horaire)', en: 'Merge into One Hall & Timing' },
   'مدمج في القاعة مع فوج آخر': { fr: 'Fusionné dans la salle avec un autre groupe', en: 'Merged in hall with another cohort' },
+
+  // ClassesAndCohortsPage & Mixed Hall Proctoring
+  'إعداد الأقسام والتفويج وربط القاعات': { fr: 'Configuration des classes, groupes et salles', en: 'Classes, Cohorts & Room Linking' },
+  'تحديد عدد الأقسام والتفويج يدوياً أو من جدول الاختبارات وربط الأفواج بالقاعات بدون رفع قوائم التلاميذ': {
+    fr: "Définir le nombre de classes et les groupes sans importer les listes d'élèves",
+    en: 'Configure classes, cohorts, and hall links without uploading student lists'
+  },
+  'استيراد الشعب من جدول الاختبارات': { fr: 'Importer filières du planning', en: 'Import Streams from Schedule' },
+  'تحميل المثال التوضيحي': { fr: 'Charger exemple illustratif', en: 'Load Illustrative Example' },
+  'توليد الأفواج وتحديثها': { fr: 'Générer / Mettre à jour les groupes', en: 'Generate / Update Cohorts' },
+  'حفظ والربط مع الحراسة': { fr: 'Enregistrer et lier aux surveillances', en: 'Save & Sync with Proctoring' },
+  'الانتقال إلى جدول الحراسة': { fr: 'Aller aux surveillances', en: 'Go to Proctoring' },
+  'طباعة توزيع القاعات (A4)': { fr: 'Imprimer répartition salles (A4)', en: 'Print Hall Distribution (A4)' },
+  'دمج فوج (1ثا) مع فوج (2ثا) في نفس القاعة': { fr: 'Fusionner groupe 1AS + 2AS dans une salle', en: 'Pair 1st + 2nd Yr Cohorts in One Hall' },
+  'فوج مرتبط بالقاعات': { fr: 'groupe(s) lié(s) aux salles', en: 'cohort(s) linked to halls' },
+  'قاعة مدمجة 1و2ثا': { fr: 'salle(s) mixte(s) 1&2AS', en: 'mixed 1&2AS hall(s)' },
+  'لا يوجد اختبار': { fr: 'Pas d’examen', en: 'No exam' },
+  'بدون اختبار': { fr: 'Sans examen', en: 'No exam' },
+  'غير مخصصة': { fr: 'Non assignée', en: 'Unassigned' },
+  '-- اختر قاعة الدمج --': { fr: '-- Choisir la salle de fusion --', en: '-- Select Merge Hall --' },
+  'الأقسام والتفويج وتخصيص القاعات (خطوة بخطوة)': {
+    fr: 'Classes, groupes et affectation des salles (étape par étape)',
+    en: 'Classes, Cohorts & Hall Assignment (Step-by-Step)'
+  },
+  '1. إدراج الأقسام والتفويج': { fr: '1. Classes et groupes', en: '1. Define Classes & Splits' },
+  '2. تخصيص القاعات والأفواج': { fr: '2. Affectation des salles', en: '2. Assign Halls & Cohorts' },
+  '3. المراجعة والحفظ والمزامنة': { fr: '3. Révision et sauvegarde', en: '3. Review, Save & Sync' },
+  'توليد الأقسام والانتقال لتخصيص القاعات': { fr: 'Générer et affecter les salles', en: 'Generate & Assign Halls' },
+  'التالي: تخصيص القاعات والأفواج': { fr: 'Suivant : Affecter les salles', en: 'Next: Assign Halls & Cohorts' },
+  'التالي: المراجعة والحفظ النهائي': { fr: 'Suivant : Révision et sauvegarde', en: 'Next: Review & Save' },
+  'حفظ والربط مع خانة القاعات والتوزيع': {
+    fr: 'Enregistrer et synchroniser salles & surveillances',
+    en: 'Save & Sync with Halls & Proctoring'
+  },
 };
 
 // Fragment translations for JSX interpolated text nodes (e.g. `1. قاعات الامتحان ({count})`)

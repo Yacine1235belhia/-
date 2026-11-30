@@ -268,9 +268,6 @@ export default function HallsPage() {
   // Halls UI states
   const [showHallForm, setShowHallForm] = useState(false);
   const [editingHall, setEditingHall] = useState<Hall | null>(null);
-  const [rangeFromIdx, setRangeFromIdx] = useState<number>(0);
-  const [rangeToIdx, setRangeToIdx] = useState<number>(9);
-  const [rangeTargetLevel, setRangeTargetLevel] = useState<HallAssignedLevel>('first');
 
   // Excel Import State
   const [fileBuffer, setFileBuffer] = useState<ArrayBuffer | null>(null);
@@ -312,12 +309,6 @@ export default function HallsPage() {
   } | null>(null);
   const [isClearStudentsModalOpen, setIsClearStudentsModalOpen] = useState(false);
   const [clearBusy, setClearBusy] = useState(false);
-
-  useEffect(() => {
-    if (halls.length === 0) return;
-    setRangeFromIdx(prev => Math.min(Math.max(0, prev), halls.length - 1));
-    setRangeToIdx(prev => Math.min(Math.max(0, prev), halls.length - 1));
-  }, [halls.length]);
 
   useEffect(() => {
     if (examGroups.length < 2) {
@@ -445,15 +436,7 @@ export default function HallsPage() {
     const capacity = Math.max(1, Number(formData.get('capacity')) || 30);
     const rawProctors = String(formData.get('proctorsCount') || '').trim();
     const proctorsCount = rawProctors ? Math.min(6, Math.max(1, Number(rawProctors) || 2)) : null;
-    const rawLevel = String(formData.get('assignedLevel') || 'all');
-    const assignedLevel: HallAssignedLevel =
-      rawLevel === 'first' ||
-      rawLevel === 'second' ||
-      rawLevel === 'first_second' ||
-      rawLevel === 'third' ||
-      rawLevel === 'excluded'
-        ? rawLevel
-        : 'all';
+    const assignedLevel: HallAssignedLevel = editingHall ? getHallAssignedLevel(editingHall) : 'all';
 
     if (!name) {
       toast.error('يرجى إدخال اسم القاعة');
@@ -473,9 +456,6 @@ export default function HallsPage() {
         const createdId = res?.id || newHall.id;
         setHalls(prev => [...prev, { ...newHall, id: createdId }]);
         toast.success('تمت إضافة القاعة بنجاح');
-      }
-      if (assignedLevel === 'first_second') {
-        await unifySettingsAndExamsForLevels(['first', 'second'], 'first');
       }
       form.reset();
       setShowHallForm(false);
@@ -504,78 +484,6 @@ export default function HallsPage() {
       console.error('Error updating hall proctors:', error);
       setHalls(prevHalls);
       toast.error('خطأ في تحديث عدد الحراس');
-    }
-  };
-
-  // Inline update for hall assigned level
-  const handleUpdateHallLevel = async (hall: Hall, nextLevel: HallAssignedLevel) => {
-    if (!hall.id) return;
-    const prevHalls = halls;
-    setHalls(prev => prev.map(h => (h.id === hall.id ? { ...h, assignedLevel: nextLevel } : h)));
-    try {
-      await api.put(`/api/halls/${hall.id}`, { assignedLevel: nextLevel });
-      if (nextLevel === 'first_second') {
-        const uni = await unifySettingsAndExamsForLevels(['first', 'second'], 'first');
-        if (uni.updated) {
-          await fetchData();
-          toast.success(`تم تخصيص ${hall.name} لـ: ${getHallLevelLabel(nextLevel)} وتوحيد التوقيت بين الأولى والثانية`);
-          return;
-        }
-      }
-      toast.success(`تم تخصيص ${hall.name} لـ: ${getHallLevelLabel(nextLevel)}`);
-    } catch (error) {
-      console.error('Error updating hall level:', error);
-      setHalls(prevHalls);
-      toast.error('خطأ في تحديث مستوى القاعة');
-    }
-  };
-
-  // Batch range assignment (e.g., Hall 1..10 -> 1st Year, Hall 11..20 -> 2nd Year)
-  const handleApplyLevelToRange = async () => {
-    if (halls.length === 0) return;
-    const start = Math.max(0, Math.min(rangeFromIdx, rangeToIdx, halls.length - 1));
-    const end = Math.min(halls.length - 1, Math.max(rangeFromIdx, rangeToIdx));
-    const prevHalls = halls;
-    const updatedSlice: Hall[] = [];
-    const nextHalls = halls.map((h, idx) => {
-      if (idx >= start && idx <= end) {
-        const updated = { ...h, assignedLevel: rangeTargetLevel };
-        updatedSlice.push(updated);
-        return updated;
-      }
-      return h;
-    });
-
-    setHalls(nextHalls);
-    try {
-      await api.post('/api/halls/bulk', { halls: updatedSlice });
-      if (rangeTargetLevel === 'first_second') {
-        const uni = await unifySettingsAndExamsForLevels(['first', 'second'], 'first');
-        if (uni.updated) {
-          await fetchData();
-          toast.success(`تم تحديد ${updatedSlice.length} قاعة لـ ${getHallLevelLabel(rangeTargetLevel)} وتوحيد التوقيت`);
-          return;
-        }
-      }
-      toast.success(`تم تحديد ${updatedSlice.length} قاعة (${halls[start].name} ← ${halls[end].name}) لـ ${getHallLevelLabel(rangeTargetLevel)}`);
-    } catch (error) {
-      console.error('Error applying range hall levels:', error);
-      setHalls(prevHalls);
-      toast.error('تعذر حفظ تخصيص نطاق القاعات');
-    }
-  };
-
-  const handleResetAllHallLevels = async () => {
-    if (halls.length === 0) return;
-    const prevHalls = halls;
-    const nextHalls = halls.map(h => ({ ...h, assignedLevel: 'all' as HallAssignedLevel }));
-    setHalls(nextHalls);
-    try {
-      await api.post('/api/halls/bulk', { halls: nextHalls });
-      toast.success('تم إرجاع جميع القاعات لتكون مشتركة لجميع المستويات');
-    } catch (error) {
-      setHalls(prevHalls);
-      toast.error('تعذر إعادة ضبط القاعات');
     }
   };
 
@@ -1931,7 +1839,7 @@ export default function HallsPage() {
                 exit={{ height: 0, opacity: 0 }}
                 className="overflow-hidden"
               >
-                <form key={editingHall?.id || 'new'} onSubmit={handleSaveHall} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 p-5 bg-[#121E36] rounded-2xl border border-slate-700 shadow-xl">
+                <form key={editingHall?.id || 'new'} onSubmit={handleSaveHall} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-5 bg-[#121E36] rounded-2xl border border-slate-700 shadow-xl">
                   <div>
                     <label className="block text-xs font-bold text-slate-300 mb-1">اسم القاعة *</label>
                     <input 
@@ -1969,21 +1877,6 @@ export default function HallsPage() {
                       <option value="6">6 حراس</option>
                     </select>
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1">المستوى المخصص للامتحان</label>
-                    <select
-                      name="assignedLevel"
-                      defaultValue={getHallAssignedLevel(editingHall)}
-                      className="w-full p-2.5 bg-[#182643] border border-slate-700 rounded-xl text-white font-bold outline-none focus:border-cyan-400 text-xs"
-                    >
-                      <option value="all">مشتركة (جميع المستويات)</option>
-                      <option value="first">السنة الأولى (1ثا)</option>
-                      <option value="second">السنة الثانية (2ثا)</option>
-                      <option value="first_second">الأولى والثانية معاً (1و2ثا)</option>
-                      <option value="third">السنة الثالثة (3ثا)</option>
-                      <option value="excluded">مستبعدة (لا تجرى فيها امتحانات)</option>
-                    </select>
-                  </div>
                   <div className="flex items-end">
                     <button type="submit" className="w-full bg-[#0099FF] text-white font-black py-2.5 rounded-xl hover:bg-sky-500 transition-all text-xs cursor-pointer shadow-md">
                       {editingHall ? 'حفظ التعديلات' : 'إضافة القاعة'}
@@ -1993,124 +1886,6 @@ export default function HallsPage() {
               </motion.div>
             )}
           </AnimatePresence>
-
-          {/* Hall Level Range Assignment Panel */}
-          {halls.length > 0 && (() => {
-            const safeFrom = Math.max(0, Math.min(rangeFromIdx, halls.length - 1));
-            const safeTo = Math.max(0, Math.min(rangeToIdx, halls.length - 1));
-            const selectedCount = Math.abs(safeTo - safeFrom) + 1;
-            const firstLvlCount = halls.filter(h => getHallAssignedLevel(h) === 'first').length;
-            const secondLvlCount = halls.filter(h => getHallAssignedLevel(h) === 'second').length;
-            const firstSecondLvlCount = halls.filter(h => getHallAssignedLevel(h) === 'first_second').length;
-            const thirdLvlCount = halls.filter(h => getHallAssignedLevel(h) === 'third').length;
-            const sharedLvlCount = halls.filter(h => getHallAssignedLevel(h) === 'all').length;
-            const excludedLvlCount = halls.filter(h => getHallAssignedLevel(h) === 'excluded').length;
-
-            return (
-              <div className="bg-[#0D162A] p-4 rounded-2xl border border-slate-800 shadow-xl space-y-3">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-black text-white flex items-center gap-2">
-                      <Layers size={16} className="text-cyan-400" />
-                      <span>تحديد قاعات الامتحان حسب المستوى</span>
-                    </h4>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      حدد القاعات المخصصة لكل سنة دراسية (مثلاً: من القاعة 1 إلى 10 للسنة الأولى، ومن 11 إلى 20 للسنة الثانية، أو دمج أولى + ثانية مع توحيد التوقيت) لضمان ظهورها في جدول التوزيع
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                    <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                      1ثا: {firstLvlCount}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                      2ثا: {secondLvlCount}
-                    </span>
-                    {firstSecondLvlCount > 0 && (
-                      <span className="px-2.5 py-1 rounded-full bg-teal-500/15 text-teal-300 border border-teal-500/30">
-                        1و2ثا: {firstSecondLvlCount}
-                      </span>
-                    )}
-                    <span className="px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30">
-                      3ثا: {thirdLvlCount}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-full bg-slate-700/60 text-slate-200 border border-slate-600/60">
-                      مشتركة: {sharedLvlCount}
-                    </span>
-                    {excludedLvlCount > 0 && (
-                      <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">
-                        مستبعدة: {excludedLvlCount}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">من القاعة:</label>
-                    <select
-                      value={safeFrom}
-                      onChange={(e) => setRangeFromIdx(Number(e.target.value))}
-                      className="w-full p-2 bg-[#121E36] border border-slate-700 rounded-xl text-white font-bold text-xs outline-none focus:border-cyan-400"
-                    >
-                      {halls.map((h, i) => (
-                        <option key={h.id || i} value={i}>
-                          {i + 1}. {h.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">إلى القاعة:</label>
-                    <select
-                      value={safeTo}
-                      onChange={(e) => setRangeToIdx(Number(e.target.value))}
-                      className="w-full p-2 bg-[#121E36] border border-slate-700 rounded-xl text-white font-bold text-xs outline-none focus:border-cyan-400"
-                    >
-                      {halls.map((h, i) => (
-                        <option key={h.id || i} value={i}>
-                          {i + 1}. {h.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">المستوى المخصص:</label>
-                    <select
-                      value={rangeTargetLevel}
-                      onChange={(e) => setRangeTargetLevel(e.target.value as HallAssignedLevel)}
-                      className="w-full p-2 bg-[#121E36] border border-slate-700 rounded-xl text-cyan-300 font-bold text-xs outline-none focus:border-cyan-400"
-                    >
-                      <option value="first">السنة الأولى (1ثا)</option>
-                      <option value="second">السنة الثانية (2ثا)</option>
-                      <option value="first_second">الأولى والثانية معاً (1و2ثا)</option>
-                      <option value="third">السنة الثالثة (3ثا)</option>
-                      <option value="all">مشتركة (جميع المستويات)</option>
-                      <option value="excluded">مستبعدة (لا تجرى فيها امتحانات)</option>
-                    </select>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleApplyLevelToRange}
-                    className="w-full bg-[#0099FF] hover:bg-sky-500 text-white font-black py-2 px-3 rounded-xl text-xs transition-all cursor-pointer shadow-md"
-                  >
-                    تطبيق على النطاق ({selectedCount} قاعة)
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleResetAllHallLevels}
-                    className="w-full bg-[#121E36] hover:bg-[#182643] text-slate-300 border border-slate-700 font-bold py-2 px-3 rounded-xl text-xs transition-colors cursor-pointer"
-                  >
-                    إرجاع الكل مشتركة
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
 
           {/* Halls Cards Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
@@ -2147,9 +1922,11 @@ export default function HallsPage() {
                         <div className="w-10 h-10 rounded-xl bg-[#121E36] text-cyan-400 flex items-center justify-center border border-slate-700/80">
                           <DoorOpen size={20} />
                         </div>
-                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${levelBadgeClass}`}>
-                          {getHallLevelShortTag(hallLevel)}
-                        </span>
+                        {hallLevel !== 'all' && (
+                          <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${levelBadgeClass}`}>
+                            {getHallLevelShortTag(hallLevel)}
+                          </span>
+                        )}
                       </div>
                       <div className="flex gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
                         <button 
@@ -2214,21 +1991,6 @@ export default function HallsPage() {
                           </button>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <span>المستوى:</span>
-                        <select
-                          value={hallLevel}
-                          onChange={(e) => handleUpdateHallLevel(hall, e.target.value as HallAssignedLevel)}
-                          className="bg-[#121E36] border border-slate-700 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-slate-200 outline-none focus:border-cyan-400 max-w-[125px]"
-                        >
-                          <option value="all">مشتركة (الكل)</option>
-                          <option value="first">السنة الأولى (1ثا)</option>
-                          <option value="second">السنة الثانية (2ثا)</option>
-                          <option value="first_second">الأولى والثانية (1و2ثا)</option>
-                          <option value="third">السنة الثالثة (3ثا)</option>
-                          <option value="excluded">مستبعدة</option>
-                        </select>
-                      </div>
                     </div>
                   </div>
 
@@ -2236,13 +1998,13 @@ export default function HallsPage() {
                     {hallLevel === 'excluded' ? (
                       <span className="text-[11px] text-rose-400 font-bold">مستبعدة من الامتحان والحراسة</span>
                     ) : assignedGroups.length > 0 ? (
-                      <div className="text-[11px] font-bold text-cyan-400 truncate" title={assignedGroups.map(g => g.name).join(' + ')}>
+                      <div className="text-[11px] font-bold text-cyan-400 leading-snug" title={assignedGroups.map(g => g.name).join(' + ')}>
                         {assignedGroups.length > 1
                           ? `مدمج (${assignedGroups.length}): ${assignedGroups.map(g => g.name).join(' + ')}`
                           : assignedGroups[0].name}
                       </div>
                     ) : (
-                      <span className="text-[11px] text-slate-500 font-bold">شاغرة / غير مخصصة</span>
+                      <span className="text-[11px] text-slate-500 font-bold">شاغرة</span>
                     )}
                   </div>
                 </div>
@@ -2713,11 +2475,14 @@ export default function HallsPage() {
                         onChange={(e) => setDirectPrimaryHallId(e.target.value)}
                         className="w-full p-2.5 bg-[#121E36] border border-slate-700 rounded-xl text-white font-bold text-xs outline-none focus:border-cyan-400"
                       >
-                        {halls.map(h => (
-                          <option key={h.id} value={h.id}>
-                            {h.name} ({getHallLevelShortTag(getHallAssignedLevel(h))})
-                          </option>
-                        ))}
+                        {halls.map(h => {
+                          const lvl = getHallAssignedLevel(h);
+                          return (
+                            <option key={h.id} value={h.id}>
+                              {lvl !== 'all' ? `${h.name} (${getHallLevelShortTag(lvl)})` : h.name}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
 
@@ -2732,7 +2497,6 @@ export default function HallsPage() {
                         <option value="first">السنة الأولى (1ثا)</option>
                         <option value="second">السنة الثانية (2ثا)</option>
                         <option value="third">السنة الثالثة (3ثا)</option>
-                        <option value="all">مشتركة (جميع المستويات)</option>
                       </select>
                     </div>
 
@@ -3329,9 +3093,11 @@ export default function HallsPage() {
                       </div>
                       <div>
                         <h4 className="font-extrabold text-white text-sm">{hall.name}</h4>
-                        <span className="text-[10px] text-cyan-300 font-bold">
-                          {getHallLevelShortTag(getHallAssignedLevel(hall))}
-                        </span>
+                        {getHallAssignedLevel(hall) !== 'all' && (
+                          <span className="text-[10px] text-cyan-300 font-bold">
+                            {getHallLevelShortTag(getHallAssignedLevel(hall))}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <span className="text-[11px] font-bold text-slate-400">السعة: {hall.capacity || 30} طالب</span>
