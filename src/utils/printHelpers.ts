@@ -1,7 +1,7 @@
 import { Teacher, Exam, Hall, Assignment, ExamGroup } from '../types';
 import { AppLanguage, translateArabicText } from '../lib/translations';
 import { buildTeacherScheduleRows, compactTimeKey, parseTimeRangeToMinutes } from '../lib/timings';
-import { resolveHallExamsForSlot, formatHallSubjectsLabel } from '../lib/allocation';
+import { resolveHallExamsForSlot, formatHallSubjectsLabel, doesHallMatchExam } from '../lib/allocation';
 
 export interface PrintSettings {
   institutionName: string;
@@ -261,28 +261,36 @@ function groupExamsByTimeSlot(exams: Exam[], settings: PrintSettings): PrintTime
   });
 }
 
-// 2. Hall Proctoring Timetable (جدول توزيع الأساتذة على القاعات - صفحة واحدة A4 Landscape)
+// 2. Hall Proctoring Timetable (جدول توزيع الأساتذة على القاعات - قابل للضبط على صفحة واحدة)
 export function generateHallTimetableHtml(
   halls: Hall[],
   exams: Exam[],
   assignments: Assignment[],
   teachers: Teacher[],
-  settings: PrintSettings
+  settings: PrintSettings,
+  orientation: 'landscape' | 'portrait' = 'landscape',
+  fitOnePage: boolean = true
 ): string {
   const timeSlots = groupExamsByTimeSlot(exams, settings);
-
-  // Calculate compact dynamic font size & cell padding based on hall count
   const hallCount = halls.length;
+  const slotCount = timeSlots.length;
+  const isDense = fitOnePage && (hallCount > 15 || slotCount >= 8 || orientation === 'portrait');
+  const isMedium = fitOnePage && (hallCount > 11 || slotCount >= 6);
 
-  const fontSize = hallCount > 18 ? '7.5pt' : (hallCount > 12 ? '8.5pt' : '9.5pt');
-  const subFontSize = hallCount > 18 ? '6.5pt' : '7.5pt';
-  const cellPadding = hallCount > 18 ? '1.5px 2px' : '3px 4px';
+  const fontSize = isDense ? '6.2pt' : (isMedium ? '7pt' : (fitOnePage ? '8pt' : '8.5pt'));
+  const subFontSize = isDense ? '5.3pt' : (isMedium ? '6pt' : '6.8pt');
+  const cellPadding = isDense ? '1.5px 2px' : (isMedium ? '2px 2.5px' : (fitOnePage ? '2.5px 3px' : '3px 4px'));
+  const firstColWidth = slotCount >= 9 ? '11%' : (slotCount >= 6 ? '13%' : '15%');
+  const slotColWidth = slotCount > 0
+    ? `${(((100 - parseFloat(firstColWidth)) / slotCount)).toFixed(2)}%`
+    : 'auto';
+  const compactHeader = fitOnePage && (hallCount > 12 || slotCount >= 7);
 
   let thExams = timeSlots.map(slot => `
-    <th style="border:1px solid #000; padding:${cellPadding}; background:#f1f5f9; text-align:center; vertical-align:middle;">
-      <div style="font-weight:bold; font-size:${fontSize};">${slot.subjectsLabel}</div>
-      <div style="font-size:${subFontSize}; color:#334155; font-weight:600;">${getArabicDayName(slot.date)} ${slot.date} (${slot.period === 'morning' ? 'صباح' : 'مساء'})</div>
-      <div style="font-size:${subFontSize}; color:#0369a1; font-family:monospace; font-weight:700;" dir="ltr">${slot.timeRange}</div>
+    <th style="width:${slotColWidth}; border:1px solid #000; padding:${cellPadding}; background:#f1f5f9; text-align:center; vertical-align:middle; word-break:break-word; overflow-wrap:break-word;">
+      <div style="font-weight:800; font-size:${fontSize}; line-height:1.2;">${slot.subjectsLabel}</div>
+      <div style="font-size:${subFontSize}; color:#334155; font-weight:700; line-height:1.15; margin-top:1px;">${getArabicDayName(slot.date)} ${slot.date} (${slot.period === 'morning' ? 'صباح' : 'مساء'})</div>
+      <div style="font-size:${subFontSize}; color:#0369a1; font-family:monospace; font-weight:700; line-height:1.15;" dir="ltr">${slot.timeRange}</div>
     </th>
   `).join('');
 
@@ -293,24 +301,24 @@ export function generateHallTimetableHtml(
     const customLabel =
       Number.isFinite(customCount) && customCount >= 1
         ? customCount === 1
-          ? '<div style="font-size:6.5pt; color:#b45309; font-weight:700;">(حارس واحد)</div>'
-          : `<div style="font-size:6.5pt; color:#0369a1; font-weight:700;">(${customCount} حراس)</div>`
+          ? `<div style="font-size:${subFontSize}; color:#b45309; font-weight:700; line-height:1.1;">(حارس واحد)</div>`
+          : `<div style="font-size:${subFontSize}; color:#0369a1; font-weight:700; line-height:1.1;">(${customCount} حراس)</div>`
         : '';
     const hallLvl = hall.assignedLevel;
     const levelLabel =
       hallLvl === 'first'
-        ? '<div style="font-size:6.5pt; color:#047857; font-weight:700;">(السنة الأولى 1ثا)</div>'
+        ? `<div style="font-size:${subFontSize}; color:#047857; font-weight:700; line-height:1.1;">(السنة الأولى 1ثا)</div>`
         : hallLvl === 'second'
-        ? '<div style="font-size:6.5pt; color:#0369a1; font-weight:700;">(السنة الثانية 2ثا)</div>'
+        ? `<div style="font-size:${subFontSize}; color:#0369a1; font-weight:700; line-height:1.1;">(السنة الثانية 2ثا)</div>`
         : hallLvl === 'first_second'
-        ? '<div style="font-size:6.5pt; color:#0f766e; font-weight:700;">(الأولى والثانية 1و2ثا)</div>'
+        ? `<div style="font-size:${subFontSize}; color:#0f766e; font-weight:700; line-height:1.1;">(الأولى والثانية 1و2ثا)</div>`
         : hallLvl === 'third'
-        ? '<div style="font-size:6.5pt; color:#6d28d9; font-weight:700;">(السنة الثالثة 3ثا)</div>'
+        ? `<div style="font-size:${subFontSize}; color:#6d28d9; font-weight:700; line-height:1.1;">(السنة الثالثة 3ثا)</div>`
         : '';
 
     const hallLinkedGroups = allGroups.filter(g => String(g.hallId || '') === String(hall.id));
     const cohortsLine = hallLinkedGroups.length > 0
-      ? `<div style="font-size:6.2pt; color:#0f172a; font-weight:700; white-space:normal; line-height:1.25; margin-top:1px;">${hallLinkedGroups.map(g => g.name).filter(Boolean).join(' + ')}</div>`
+      ? `<div style="font-size:${subFontSize}; color:#0f172a; font-weight:700; line-height:1.15; margin-top:1px; word-break:break-word;">${hallLinkedGroups.map(g => g.name).filter(Boolean).join(' + ')}</div>`
       : '';
 
     let cells = timeSlots.map(slot => {
@@ -327,14 +335,14 @@ export function generateHallTimetableHtml(
       const showSubjectHint = hallSubjects && (distinctSlotSubs.size > 1 || hallSubjects !== slot.subjectsLabel);
 
       return `
-        <td style="border:1px solid #000; padding:${cellPadding}; font-size:${fontSize}; vertical-align:middle; text-align:center;">
+        <td style="border:1px solid #000; padding:${cellPadding}; font-size:${fontSize}; vertical-align:middle; text-align:center; word-break:break-word; overflow-wrap:break-word;">
           ${showSubjectHint && proctorNames.length > 0
-            ? `<div style="font-size:6pt; color:#0369a1; font-weight:700; margin-bottom:1px; line-height:1.15;">${hallSubjects}</div>`
+            ? `<div style="font-size:${subFontSize}; color:#0369a1; font-weight:700; margin-bottom:1px; line-height:1.1;">${hallSubjects}</div>`
             : ''}
           ${proctorNames.length > 0 
-            ? proctorNames.map(n => `<div style="font-weight:bold; margin:1px 0; white-space:nowrap;">• ${n}</div>`).join('') 
+            ? proctorNames.map(n => `<div style="font-weight:bold; margin:0.5px 0; line-height:1.2;">• ${n}</div>`).join('') 
             : hasNoExam
-            ? '<span style="color:#94a3b8; font-size:6pt;">بدون اختبار</span>'
+            ? `<span style="color:#94a3b8; font-size:${subFontSize};">بدون اختبار</span>`
             : '<span style="color:#94a3b8;">-</span>'}
         </td>
       `;
@@ -342,7 +350,7 @@ export function generateHallTimetableHtml(
 
     return `
       <tr>
-        <td style="border:1px solid #000; padding:${cellPadding}; background:#f8fafc; font-weight:bold; font-size:${fontSize}; text-align:center; white-space:nowrap;">
+        <td style="width:${firstColWidth}; border:1px solid #000; padding:${cellPadding}; background:#f8fafc; font-weight:bold; font-size:${fontSize}; text-align:center; word-break:break-word;">
           <div>${hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`}</div>
           ${cohortsLine}
           ${levelLabel}
@@ -362,9 +370,9 @@ export function generateHallTimetableHtml(
     });
 
     return `
-      <td style="border:1px solid #000; padding:${cellPadding}; font-size:${fontSize}; vertical-align:middle; text-align:center; background:#fffbeb;">
+      <td style="border:1px solid #000; padding:${cellPadding}; font-size:${fontSize}; vertical-align:middle; text-align:center; background:#fffbeb; word-break:break-word;">
         ${reserveNames.length > 0 
-          ? reserveNames.map(n => `<div style="font-weight:bold; color:#b45309; margin:1px 0; white-space:nowrap;">🛡️ ${n}</div>`).join('') 
+          ? reserveNames.map(n => `<div style="font-weight:bold; color:#b45309; margin:0.5px 0; line-height:1.2;">🛡️ ${n}</div>`).join('') 
           : '<span style="color:#94a3b8;">-</span>'}
       </td>
     `;
@@ -372,7 +380,7 @@ export function generateHallTimetableHtml(
 
   const reserveRowHtml = `
     <tr style="border-top:2px solid #000; background:#fef3c7;">
-      <td style="border:1px solid #000; padding:${cellPadding}; font-weight:bold; font-size:${fontSize}; text-align:center; color:#92400e; background:#fef3c7; white-space:nowrap;">
+      <td style="width:${firstColWidth}; border:1px solid #000; padding:${cellPadding}; font-weight:bold; font-size:${fontSize}; text-align:center; color:#92400e; background:#fef3c7; word-break:break-word;">
         حراس الاحتياط
       </td>
       ${reserveCells}
@@ -380,16 +388,16 @@ export function generateHallTimetableHtml(
   `;
 
   const bodyContent = `
-    <div style="text-align:center; margin-bottom:12px; border-bottom:2px solid #000; padding-bottom:8px; line-height:1.6;">
-      <h2 style="margin:0 0 4px 0; font-size:13.5px; font-weight:800; line-height:1.5;">الجمهورية الجزائرية الديمقراطية الشعبية — وزارة التربية الوطنية</h2>
-      <h3 style="margin:0 0 6px 0; font-size:12.5px; font-weight:700; line-height:1.5;">مديرية التربية لولاية ${settings.wilaya} | ${settings.institutionName}</h3>
-      <h4 style="margin:6px 0 0 0; font-size:14.5px; font-weight:800; text-decoration:underline; line-height:1.5;">جدول توزيع الأساتذة الحراس حسب القاعات والاحتياط — ${settings.selectedTerm} (${settings.schoolYear})</h4>
+    <div style="text-align:center; margin-bottom:${compactHeader ? '6px' : '10px'}; border-bottom:2px solid #000; padding-bottom:${compactHeader ? '4px' : '7px'}; line-height:1.45;">
+      <h2 style="margin:0 0 2px 0; font-size:${compactHeader ? '11.5px' : '13.5px'}; font-weight:800;">الجمهورية الجزائرية الديمقراطية الشعبية — وزارة التربية الوطنية</h2>
+      <h3 style="margin:0 0 3px 0; font-size:${compactHeader ? '10.5px' : '12.5px'}; font-weight:700;">مديرية التربية لولاية ${settings.wilaya} | ${settings.institutionName}</h3>
+      <h4 style="margin:3px 0 0 0; font-size:${compactHeader ? '12.5px' : '14.5px'}; font-weight:800; text-decoration:underline;">جدول توزيع الأساتذة الحراس حسب القاعات والاحتياط — ${settings.selectedTerm} (${settings.schoolYear})</h4>
     </div>
 
-    <table style="width:100%; border-collapse:collapse; text-align:center; table-layout:auto;">
+    <table style="width:100%; border-collapse:collapse; text-align:center; table-layout:fixed;">
       <thead>
         <tr>
-          <th style="border:1px solid #000; padding:${cellPadding}; background:#e2e8f0; font-size:${fontSize}; font-weight:bold; min-width:80px;">القاعة / الاختبار</th>
+          <th style="width:${firstColWidth}; border:1px solid #000; padding:${cellPadding}; background:#e2e8f0; font-size:${fontSize}; font-weight:bold; word-break:break-word;">القاعة / الاختبار</th>
           ${thExams}
         </tr>
       </thead>
@@ -399,22 +407,27 @@ export function generateHallTimetableHtml(
       </tbody>
     </table>
 
-    <table style="width:100%; margin-top:12px; margin-bottom:12px; border:none; border-top:1px solid #000; padding-top:8px; letter-spacing:normal; word-spacing:normal; page-break-inside:avoid; break-inside:avoid;">
+    <table style="width:100%; margin-top:${compactHeader ? '6px' : '12px'}; margin-bottom:6px; border:none; border-top:1px solid #000; padding-top:${compactHeader ? '4px' : '8px'}; letter-spacing:normal; word-spacing:normal; page-break-inside:avoid; break-inside:avoid;">
       <tr>
-        <td style="border:none; text-align:right; font-weight:800; font-size:11px; color:#000; width:50%; padding-right:12px; letter-spacing:normal; word-spacing:normal;">
+        <td style="border:none; text-align:right; font-weight:800; font-size:${compactHeader ? '9.5px' : '11px'}; color:#000; width:50%; padding-right:12px; letter-spacing:normal; word-spacing:normal;">
           تأشيرة وتوقيع مدير المؤسسة
         </td>
-        <td style="border:none; text-align:left; font-weight:800; font-size:11px; color:#000; width:50%; padding-left:12px; letter-spacing:normal; word-spacing:normal;">
+        <td style="border:none; text-align:left; font-weight:800; font-size:${compactHeader ? '9.5px' : '11px'}; color:#000; width:50%; padding-left:12px; letter-spacing:normal; word-spacing:normal;">
           تأشيرة وتوقيع الناظر
         </td>
       </tr>
     </table>
   `;
 
-  return wrapHtmlPage(bodyContent, 'جدول توزيع القاعات والتفويجات', 'A4 landscape');
+  return wrapHtmlPage(
+    bodyContent,
+    'جدول توزيع القاعات والتفويجات',
+    orientation === 'landscape' ? 'A4 landscape' : 'A4 portrait',
+    fitOnePage
+  );
 }
 
-// 3. Color-Coded Master Timetable Grid (الجدول العام الملون لجميع الأساتذة - صفحة واحدة A4 Landscape)
+// 3. Color-Coded Master Timetable Grid (الجدول العام الملون لجميع الأساتذة)
 export function generateMasterGridHtml(
   teachers: Teacher[],
   exams: Exam[],
@@ -427,11 +440,13 @@ export function generateMasterGridHtml(
   const timeSlots = groupExamsByTimeSlot(exams, settings);
 
   const teacherCount = teachers.length;
+  const slotCount = timeSlots.length;
 
-  // Auto-fit font size and padding so all teachers fit on ONE page
-  const fontSize = fitOnePage ? (teacherCount > 25 ? '6pt' : (teacherCount > 16 ? '7pt' : '8pt')) : (teacherCount > 25 ? '7pt' : '9pt');
-  const subFontSize = fitOnePage ? (teacherCount > 25 ? '5pt' : '6pt') : '7pt';
-  const cellPadding = fitOnePage ? (teacherCount > 25 ? '1px 1px' : '1px 2px') : '3px 4px';
+  // Auto-fit font size and padding factoring in teachers count, columns count & orientation
+  const isDense = fitOnePage && (teacherCount > 24 || slotCount >= 8 || orientation === 'portrait');
+  const fontSize = isDense ? '5.8pt' : (fitOnePage ? (teacherCount > 16 || slotCount >= 6 ? '6.8pt' : '7.8pt') : (teacherCount > 25 ? '7pt' : '9pt'));
+  const subFontSize = isDense ? '5pt' : (fitOnePage ? '5.8pt' : '7pt');
+  const cellPadding = isDense ? '1px 1.5px' : (fitOnePage ? '1.5px 2px' : '3px 4px');
 
   const colors = [
     { bg: '#dbeafe', text: '#1e40af' }, // blue
@@ -449,11 +464,18 @@ export function generateMasterGridHtml(
     hallColorMap[h.id || h.name] = colors[i % colors.length];
   });
 
+  const numW = '2.5%';
+  const nameW = slotCount >= 8 ? '13%' : '15%';
+  const specW = slotCount >= 8 ? '8%' : '9.5%';
+  const slotW = slotCount > 0
+    ? `${(((100 - 2.5 - parseFloat(nameW) - parseFloat(specW)) / slotCount)).toFixed(2)}%`
+    : 'auto';
+
   let thExams = timeSlots.map(slot => `
-    <th style="border:1px solid #000; padding:${cellPadding}; background:#f1f5f9; text-align:center;">
-      <div style="font-weight:bold; font-size:${fontSize};">${slot.subjectsLabel}</div>
-      <div style="font-size:${subFontSize}; color:#475569;">${getArabicDayName(slot.date)} ${slot.date} (${slot.period === 'morning' ? 'صباح' : 'مساء'})</div>
-      <div style="font-size:${subFontSize}; color:#0369a1; font-family:monospace; font-weight:700;" dir="ltr">${slot.timeRange}</div>
+    <th style="width:${slotW}; border:1px solid #000; padding:${cellPadding}; background:#f1f5f9; text-align:center; word-break:break-word;">
+      <div style="font-weight:bold; font-size:${fontSize}; line-height:1.15;">${slot.subjectsLabel}</div>
+      <div style="font-size:${subFontSize}; color:#475569; line-height:1.1;">${getArabicDayName(slot.date)} ${slot.date} (${slot.period === 'morning' ? 'صباح' : 'مساء'})</div>
+      <div style="font-size:${subFontSize}; color:#0369a1; font-family:monospace; font-weight:700; line-height:1.1;" dir="ltr">${slot.timeRange}</div>
     </th>
   `).join('');
 
@@ -464,8 +486,8 @@ export function generateMasterGridHtml(
 
       if (assign.hallId === 'reserve') {
         return `
-          <td style="border:1px solid #000; padding:${cellPadding}; text-align:center; vertical-align:middle; background:#fffbeb;">
-            <div style="background:#fef3c7; color:#92400e; font-weight:bold; font-size:${fontSize}; padding:1px 3px; border-radius:3px; border:1px solid #f59e0b; white-space:nowrap;">
+          <td style="border:1px solid #000; padding:${cellPadding}; text-align:center; vertical-align:middle; background:#fffbeb; word-break:break-word;">
+            <div style="background:#fef3c7; color:#92400e; font-weight:bold; font-size:${fontSize}; padding:1px 2px; border-radius:3px; border:1px solid #f59e0b; line-height:1.15;">
               احتياط
             </div>
           </td>
@@ -477,8 +499,8 @@ export function generateMasterGridHtml(
       const color = hallColorMap[assign.hallId] || { bg: '#e2e8f0', text: '#0f172a' };
 
       return `
-        <td style="border:1px solid #000; padding:${cellPadding}; text-align:center; vertical-align:middle;">
-          <div style="background:${color.bg}; color:${color.text}; font-weight:bold; font-size:${fontSize}; padding:1px 3px; border-radius:3px; border:1px solid rgba(0,0,0,0.1); white-space:nowrap;">
+        <td style="border:1px solid #000; padding:${cellPadding}; text-align:center; vertical-align:middle; word-break:break-word;">
+          <div style="background:${color.bg}; color:${color.text}; font-weight:bold; font-size:${fontSize}; padding:1px 2px; border-radius:3px; border:1px solid rgba(0,0,0,0.1); line-height:1.15;">
             ${hallName}
           </div>
         </td>
@@ -487,27 +509,27 @@ export function generateMasterGridHtml(
 
     return `
       <tr>
-        <td style="border:1px solid #000; padding:${cellPadding}; font-weight:bold; font-size:${fontSize}; text-align:center; background:#f8fafc;">${idx + 1}</td>
-        <td style="border:1px solid #000; padding:${cellPadding}; font-weight:bold; font-size:${fontSize}; text-align:right; white-space:nowrap;">${t.name}</td>
-        <td style="border:1px solid #000; padding:${cellPadding}; font-size:${subFontSize}; text-align:right; color:#475569; white-space:nowrap;">${t.specialty && t.specialty !== 'عام' ? t.specialty : ''}</td>
+        <td style="width:${numW}; border:1px solid #000; padding:${cellPadding}; font-weight:bold; font-size:${fontSize}; text-align:center; background:#f8fafc;">${idx + 1}</td>
+        <td style="width:${nameW}; border:1px solid #000; padding:${cellPadding}; font-weight:bold; font-size:${fontSize}; text-align:right; word-break:break-word;">${t.name}</td>
+        <td style="width:${specW}; border:1px solid #000; padding:${cellPadding}; font-size:${subFontSize}; text-align:right; color:#475569; word-break:break-word;">${t.specialty && t.specialty !== 'عام' ? t.specialty : ''}</td>
         ${cells}
       </tr>
     `;
   }).join('');
 
   const bodyContent = `
-    <div style="text-align:center; margin-bottom:12px; border-bottom:2px solid #000; padding-bottom:8px; line-height:1.6;">
-      <h2 style="margin:0 0 4px 0; font-size:13px; font-weight:800; line-height:1.5;">الجمهورية الجزائرية الديمقراطية الشعبية — وزارة التربية الوطنية</h2>
-      <h3 style="margin:0 0 6px 0; font-size:12px; font-weight:700; line-height:1.5;">مديرية التربية لولاية ${settings.wilaya} | ${settings.institutionName}</h3>
-      <h4 style="margin:6px 0 0 0; font-size:14px; font-weight:800; text-decoration:underline; line-height:1.5;">الجدول العام الملون لحراسة الأساتذة — ${settings.selectedTerm} (${settings.schoolYear})</h4>
+    <div style="text-align:center; margin-bottom:${fitOnePage ? '6px' : '12px'}; border-bottom:2px solid #000; padding-bottom:${fitOnePage ? '4px' : '8px'}; line-height:1.45;">
+      <h2 style="margin:0 0 2px 0; font-size:${fitOnePage ? '11.5px' : '13px'}; font-weight:800;">الجمهورية الجزائرية الديمقراطية الشعبية — وزارة التربية الوطنية</h2>
+      <h3 style="margin:0 0 3px 0; font-size:${fitOnePage ? '10.5px' : '12px'}; font-weight:700;">مديرية التربية لولاية ${settings.wilaya} | ${settings.institutionName}</h3>
+      <h4 style="margin:3px 0 0 0; font-size:${fitOnePage ? '12.5px' : '14px'}; font-weight:800; text-decoration:underline;">الجدول العام الملون لحراسة الأساتذة — ${settings.selectedTerm} (${settings.schoolYear})</h4>
     </div>
 
-    <table style="width:100%; border-collapse:collapse; table-layout:auto;">
+    <table style="width:100%; border-collapse:collapse; table-layout:fixed;">
       <thead>
         <tr>
-          <th style="border:1px solid #000; padding:${cellPadding}; background:#e2e8f0; font-size:${fontSize}; width:20px;">#</th>
-          <th style="border:1px solid #000; padding:${cellPadding}; background:#e2e8f0; font-size:${fontSize}; text-align:right; min-width:110px;">اسم ولقب الأستاذ</th>
-          <th style="border:1px solid #000; padding:${cellPadding}; background:#e2e8f0; font-size:${fontSize}; text-align:right; min-width:80px;">التخصص</th>
+          <th style="width:${numW}; border:1px solid #000; padding:${cellPadding}; background:#e2e8f0; font-size:${fontSize};">#</th>
+          <th style="width:${nameW}; border:1px solid #000; padding:${cellPadding}; background:#e2e8f0; font-size:${fontSize}; text-align:right;">اسم ولقب الأستاذ</th>
+          <th style="width:${specW}; border:1px solid #000; padding:${cellPadding}; background:#e2e8f0; font-size:${fontSize}; text-align:right;">التخصص</th>
           ${thExams}
         </tr>
       </thead>
@@ -516,22 +538,273 @@ export function generateMasterGridHtml(
       </tbody>
     </table>
 
-    <table style="width:100%; margin-top:12px; margin-bottom:12px; border:none; border-top:1px solid #000; padding-top:6px; letter-spacing:normal; word-spacing:normal; page-break-inside:avoid; break-inside:avoid;">
+    <table style="width:100%; margin-top:${fitOnePage ? '6px' : '12px'}; margin-bottom:6px; border:none; border-top:1px solid #000; padding-top:6px; letter-spacing:normal; word-spacing:normal; page-break-inside:avoid; break-inside:avoid;">
       <tr>
-        <td style="border:none; text-align:right; font-weight:800; font-size:10.5px; color:#000; width:50%; padding-right:10px; letter-spacing:normal; word-spacing:normal;">
+        <td style="border:none; text-align:right; font-weight:800; font-size:${fitOnePage ? '9.5px' : '10.5px'}; color:#000; width:50%; padding-right:10px; letter-spacing:normal; word-spacing:normal;">
           تأشيرة وتوقيع مدير المؤسسة
         </td>
-        <td style="border:none; text-align:left; font-weight:800; font-size:10.5px; color:#000; width:50%; padding-left:10px; letter-spacing:normal; word-spacing:normal;">
+        <td style="border:none; text-align:left; font-weight:800; font-size:${fitOnePage ? '9.5px' : '10.5px'}; color:#000; width:50%; padding-left:10px; letter-spacing:normal; word-spacing:normal;">
           تأشيرة وتوقيع الناظر
         </td>
       </tr>
     </table>
   `;
 
-  return wrapHtmlPage(bodyContent, 'الجدول العام الملون لجميع الأساتذة', orientation === 'landscape' ? 'A4 landscape' : 'A4 portrait');
+  return wrapHtmlPage(
+    bodyContent,
+    'الجدول العام الملون لجميع الأساتذة',
+    orientation === 'landscape' ? 'A4 landscape' : 'A4 portrait',
+    fitOnePage
+  );
 }
 
-// 4. Daily Attendance & Signature Sheet (محضر حضور وإمضاء الأساتذة اليومي)
+// 4A. Daily Attendance & Signature Sheet BY DAY (محضر الحضور والإمضاء اليومي بالأيام يظهر كل القاعات وأسماء الحراس وخانة الإمضاء)
+export function generateDailySignSheetByDayHtml(
+  date: string,
+  periodFilter: 'all' | 'morning' | 'afternoon',
+  halls: Hall[],
+  exams: Exam[],
+  assignments: Assignment[],
+  teachers: Teacher[],
+  settings: PrintSettings
+): string {
+  const allGroups = settings.examGroups || [];
+  const dayName = getArabicDayName(date);
+  const dayExams = exams.filter(ex => ex.date === date);
+
+  const periodsToRender: Array<'morning' | 'afternoon'> = [];
+  if (periodFilter === 'morning' || periodFilter === 'all') {
+    if (
+      dayExams.some(ex => ex.period !== 'afternoon') ||
+      assignments.some(a => a.date === date && a.period !== 'afternoon') ||
+      periodFilter === 'morning'
+    ) {
+      periodsToRender.push('morning');
+    }
+  }
+  if (periodFilter === 'afternoon' || periodFilter === 'all') {
+    if (
+      dayExams.some(ex => ex.period === 'afternoon') ||
+      assignments.some(a => a.date === date && a.period === 'afternoon') ||
+      periodFilter === 'afternoon'
+    ) {
+      periodsToRender.push('afternoon');
+    }
+  }
+  if (periodsToRender.length === 0) {
+    periodsToRender.push(periodFilter === 'afternoon' ? 'afternoon' : 'morning');
+  }
+
+  const sortedHalls = [...halls]
+    .filter(h => h.assignedLevel !== 'excluded')
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar', { numeric: true }));
+
+  const sectionsHtml = periodsToRender.map((period, pIdx) => {
+    const periodLabel = period === 'morning' ? 'الفترة الصباحية' : 'الفترة المسائية';
+    const defaultTime = period === 'morning' ? settings.morningTime : settings.afternoonTime;
+    const periodExams = dayExams.filter(ex => (period === 'afternoon' ? ex.period === 'afternoon' : ex.period !== 'afternoon'));
+    const periodExamIds = new Set(periodExams.map(ex => String(ex.id)));
+
+    const periodTimes = Array.from(
+      new Set(
+        periodExams
+          .map(ex => ex.timeRange || defaultTime)
+          .filter(Boolean)
+      )
+    );
+    const periodTimeDisplay = periodTimes.length > 0 ? periodTimes.join(' | ') : defaultTime;
+
+    let rowIndex = 0;
+    const hallTableRowsHtml = sortedHalls.map(hall => {
+      const hallDisplayName = hall.name.includes('قاعة') ? hall.name : `قاعة ${hall.name}`;
+      const cohortsLabel = allGroups
+        .filter(g => String(g.hallId || '') === String(hall.id))
+        .map(g => g.name)
+        .filter(Boolean)
+        .join(' + ');
+
+      const hallMatchingExams = allGroups.length > 0
+        ? resolveHallExamsForSlot(hall, periodExams, allGroups)
+        : periodExams.filter(ex => doesHallMatchExam(hall, ex));
+
+      const hallSubjects = formatHallSubjectsLabel(hallMatchingExams);
+      const hallTimeRange = hallMatchingExams[0]?.timeRange || periodTimeDisplay;
+
+      const hallAssigns = assignments.filter(a => {
+        if (String(a.hallId) !== String(hall.id)) return false;
+        if (a.date !== date) return false;
+        const aPeriod = a.period === 'afternoon' ? 'afternoon' : 'morning';
+        if (aPeriod !== period) return false;
+        if (periodExamIds.size > 0 && a.examId) {
+          return periodExamIds.has(String(a.examId));
+        }
+        return true;
+      });
+
+      const hasGroupsConfigured = allGroups.some(g => String(g.hallId || '') === String(hall.id));
+      const noExamInHall = hasGroupsConfigured && hallMatchingExams.length === 0 && hallAssigns.length === 0;
+
+      if (hallAssigns.length === 0) {
+        rowIndex += 1;
+        return `
+          <tr style="${noExamInHall ? 'background:#f8fafc; color:#64748b;' : ''}">
+            <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold; font-size:9.5px;">${rowIndex}</td>
+            <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:800; font-size:10px; background:#f8fafc;">
+              <div>${hallDisplayName}</div>
+              ${cohortsLabel ? `<div style="font-size:7.8px; color:#334155; font-weight:700; margin-top:1px;">${cohortsLabel}</div>` : ''}
+            </td>
+            <td style="border:1px solid #000; padding:4px; text-align:center; font-size:9px;">
+              ${noExamInHall
+                ? '<span style="color:#64748b; font-weight:700;">بدون اختبار</span>'
+                : `<div style="font-weight:700; color:#0f172a;">${hallSubjects || 'حراسة عامة'}</div><div style="font-size:8px; font-family:monospace; color:#0369a1;" dir="ltr">${hallTimeRange}</div>`}
+            </td>
+            <td style="border:1px solid #000; padding:4px; text-align:right; font-size:9.5px; color:#64748b; font-style:italic;">
+              ${noExamInHall ? '—' : 'غير مسند لحارس'}
+            </td>
+            <td style="border:1px solid #000; padding:4px; text-align:right; font-size:9px; color:#475569;"></td>
+            <td style="border:1px solid #000; padding:4px; height:26px;"></td>
+          </tr>
+        `;
+      }
+
+      return hallAssigns.map((assign, aIdx) => {
+        rowIndex += 1;
+        const teacher = teachers.find(t => String(t.id) === String(assign.teacherId));
+        const spec = teacher?.specialty && teacher.specialty !== 'عام' ? teacher.specialty : '';
+        const assignExam = periodExams.find(ex => String(ex.id) === String(assign.examId));
+        const subjectText = hallSubjects || assignExam?.subject || 'حراسة عامة';
+        const timeText = assignExam?.timeRange || hallTimeRange;
+
+        return `
+          <tr>
+            <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold; font-size:9.5px;">${rowIndex}</td>
+            ${aIdx === 0 ? `
+              <td rowspan="${hallAssigns.length}" style="border:1px solid #000; padding:4px; text-align:center; vertical-align:middle; font-weight:800; font-size:10px; background:#f8fafc;">
+                <div>${hallDisplayName}</div>
+                ${cohortsLabel ? `<div style="font-size:7.8px; color:#334155; font-weight:700; margin-top:1px;">${cohortsLabel}</div>` : ''}
+              </td>
+              <td rowspan="${hallAssigns.length}" style="border:1px solid #000; padding:4px; text-align:center; vertical-align:middle; font-size:9px;">
+                <div style="font-weight:700; color:#0f172a;">${subjectText}</div>
+                <div style="font-size:8px; font-family:monospace; color:#0369a1; margin-top:1px;" dir="ltr">${timeText}</div>
+              </td>
+            ` : ''}
+            <td style="border:1px solid #000; padding:4px 6px; text-align:right; font-weight:800; font-size:10px; color:#000;">
+              ${teacher?.name || 'محذوف'}
+            </td>
+            <td style="border:1px solid #000; padding:4px 6px; text-align:right; font-size:9px; color:#334155;">
+              ${spec}
+            </td>
+            <td style="border:1px solid #000; padding:4px; height:26px;"></td>
+          </tr>
+        `;
+      }).join('');
+    }).join('');
+
+    const reserveAssigns = assignments.filter(a => {
+      if (String(a.hallId) !== 'reserve') return false;
+      if (a.date !== date) return false;
+      const aPeriod = a.period === 'afternoon' ? 'afternoon' : 'morning';
+      if (aPeriod !== period) return false;
+      if (periodExamIds.size > 0 && a.examId) {
+        return periodExamIds.has(String(a.examId));
+      }
+      return true;
+    });
+
+    // Deduplicate reserve teachers if multiple exams share the same slot
+    const seenReserveTeachers = new Set<string>();
+    const uniqueReserveAssigns = reserveAssigns.filter(a => {
+      const tid = String(a.teacherId);
+      if (seenReserveTeachers.has(tid)) return false;
+      seenReserveTeachers.add(tid);
+      return true;
+    });
+
+    const reserveRowsHtml = uniqueReserveAssigns.map((assign, rIdx) => {
+      const teacher = teachers.find(t => String(t.id) === String(assign.teacherId));
+      const spec = teacher?.specialty && teacher.specialty !== 'عام' ? teacher.specialty : '';
+      return `
+        <tr style="background:#fffbeb;">
+          <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold; font-size:9.5px; color:#92400e;">احتياط ${rIdx + 1}</td>
+          <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:800; font-size:9.5px; background:#fef3c7; color:#92400e;">حارس احتياط</td>
+          <td style="border:1px solid #000; padding:4px; text-align:center; font-family:monospace; font-size:8.5px; color:#0369a1;" dir="ltr">${periodTimeDisplay}</td>
+          <td style="border:1px solid #000; padding:4px 6px; text-align:right; font-weight:800; font-size:10px; color:#92400e;">${teacher?.name || 'محذوف'}</td>
+          <td style="border:1px solid #000; padding:4px 6px; text-align:right; font-size:9px; color:#334155;">${spec}</td>
+          <td style="border:1px solid #000; padding:4px; height:26px;"></td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <div style="${pIdx > 0 ? 'margin-top:14px; page-break-before:auto;' : ''}">
+        <div style="display:flex; justify-content:space-between; align-items:center; background:#e2e8f0; border:1px solid #000; border-bottom:none; padding:5px 10px; font-weight:800; font-size:11px;">
+          <span>${periodLabel} — يوم ${dayName} (${date})</span>
+          <span style="font-family:monospace; color:#0369a1; font-size:10px;" dir="ltr">${periodTimeDisplay}</span>
+        </div>
+
+        <table style="width:100%; border-collapse:collapse; margin-bottom:8px;">
+          <thead>
+            <tr style="background:#f1f5f9; font-size:9.5px;">
+              <th style="border:1px solid #000; padding:4px; width:34px; text-align:center;">#</th>
+              <th style="border:1px solid #000; padding:4px; width:105px; text-align:center;">القاعة والأفواج</th>
+              <th style="border:1px solid #000; padding:4px; width:115px; text-align:center;">المادة / التوقيت</th>
+              <th style="border:1px solid #000; padding:4px; text-align:right;">اسم ولقب الأستاذ الحارس</th>
+              <th style="border:1px solid #000; padding:4px; width:105px; text-align:right;">التخصص</th>
+              <th style="border:1px solid #000; padding:4px; width:135px; text-align:center;">الإمضاء</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${hallTableRowsHtml || `
+              <tr>
+                <td colspan="6" style="border:1px solid #000; padding:10px; text-align:center; color:#64748b; font-weight:bold;">
+                  لا توجد قاعات مفعلة لهذه الفترة.
+                </td>
+              </tr>
+            `}
+            ${reserveRowsHtml}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }).join('');
+
+  const periodFilterLabel =
+    periodFilter === 'morning'
+      ? 'الفترة الصباحية'
+      : periodFilter === 'afternoon'
+      ? 'الفترة المسائية'
+      : 'الفترتين الصباحية والمسائية';
+
+  const bodyContent = `
+    <div style="text-align:center; margin-bottom:10px; border-bottom:2px solid #000; padding-bottom:7px; line-height:1.5;">
+      <h2 style="margin:0 0 3px 0; font-size:13.5px; font-weight:800;">الجمهورية الجزائرية الديمقراطية الشعبية — وزارة التربية الوطنية</h2>
+      <h3 style="margin:0 0 4px 0; font-size:12.5px; font-weight:700;">مديرية التربية لولاية ${settings.wilaya} | ${settings.institutionName}</h3>
+      <h4 style="margin:4px 0 0 0; font-size:14.5px; font-weight:800; text-decoration:underline;">
+        محضر حضور وإمضاء الأساتذة الحراس — يوم ${dayName} (${date})
+      </h4>
+      <div style="font-size:10px; font-weight:bold; margin-top:3px; color:#1e293b;">
+        ${settings.selectedTerm} (${settings.schoolYear}) • ${periodFilterLabel} • عدد القاعات: ${sortedHalls.length}
+      </div>
+    </div>
+
+    ${sectionsHtml}
+
+    <table style="width:100%; margin-top:14px; margin-bottom:10px; border:none; border-top:1px solid #000; padding-top:8px; letter-spacing:normal; word-spacing:normal; page-break-inside:avoid; break-inside:avoid;">
+      <tr>
+        <td style="border:none; text-align:right; font-weight:800; font-size:11px; color:#000; width:50%; padding-right:10px; letter-spacing:normal; word-spacing:normal;">
+          تأشيرة وتوقيع مدير المؤسسة
+        </td>
+        <td style="border:none; text-align:left; font-weight:800; font-size:11px; color:#000; width:50%; padding-left:10px; letter-spacing:normal; word-spacing:normal;">
+          تأشيرة وتوقيع الناظر
+        </td>
+      </tr>
+    </table>
+  `;
+
+  return wrapHtmlPage(bodyContent, `محضر إمضاء الحراس - ${dayName} ${date}`, 'A4 portrait', false);
+}
+
+// 4B. Daily Attendance & Signature Sheet by Exam Subject (legacy helper preserved)
 export function generateDailySignSheetHtml(
   exam: Exam,
   assignments: Assignment[],
@@ -569,7 +842,6 @@ export function generateDailySignSheetHtml(
     return false;
   });
   
-  // Split into Hall Proctors and Reserve Proctors
   const hallAssigns = examAssigns.filter(a => a.hallId !== 'reserve').map(a => {
     const t = teachers.find(teacher => String(teacher.id) === String(a.teacherId));
     const h = halls.find(hall => String(hall.id) === String(a.hallId));
@@ -689,9 +961,47 @@ export function generateDailySignSheetHtml(
   return wrapHtmlPage(bodyContent, `محضر حضور - ${exam.subject}`, 'A4 portrait');
 }
 
-// Wrapper to create clean printable HTML with standard Cairo font
-function wrapHtmlPage(contentHtml: string, title: string, pageFormat: 'A4 portrait' | 'A4 landscape'): string {
+// Wrapper to create clean printable HTML with standard Cairo font & optional single-page auto-fit
+function wrapHtmlPage(
+  contentHtml: string,
+  title: string,
+  pageFormat: 'A4 portrait' | 'A4 landscape',
+  fitOnePage: boolean = false
+): string {
   const isLandscape = pageFormat === 'A4 landscape';
+
+  const autoFitScript = fitOnePage
+    ? `
+      <script>
+        (function () {
+          function applyFitToOnePage() {
+            var page = document.querySelector('.page');
+            if (!page) return;
+            page.style.zoom = '1';
+            var maxW = ${isLandscape ? 1065 : 745};
+            var maxH = ${isLandscape ? 725 : 1045};
+            var rect = page.getBoundingClientRect();
+            var contentW = Math.max(page.scrollWidth || 0, rect.width || 0);
+            var contentH = Math.max(page.scrollHeight || 0, rect.height || 0);
+            if (contentW <= 0 || contentH <= 0) return;
+            var scaleW = maxW / contentW;
+            var scaleH = maxH / contentH;
+            var scale = Math.min(1, scaleW, scaleH);
+            if (scale < 0.995) {
+              page.style.zoom = scale.toFixed(4);
+            }
+          }
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', applyFitToOnePage);
+          } else {
+            applyFitToOnePage();
+          }
+          window.addEventListener('load', applyFitToOnePage);
+          window.addEventListener('beforeprint', applyFitToOnePage);
+        })();
+      </script>
+    `
+    : '';
 
   return `
     <!DOCTYPE html>
@@ -714,15 +1024,17 @@ function wrapHtmlPage(contentHtml: string, title: string, pageFormat: 'A4 portra
         }
         @page {
           size: ${isLandscape ? 'A4 landscape' : 'A4 portrait'};
-          margin: ${isLandscape ? '0.3cm 0.4cm' : '0.3cm 0.4cm'};
+          margin: 0.3cm 0.4cm;
         }
         .page {
           width: 100%;
           margin: 0 auto;
           background: #ffffff;
           padding: 0.2cm 0.3cm;
-          page-break-inside: avoid;
+          ${fitOnePage ? 'page-break-inside: avoid; break-inside: avoid;' : ''}
         }
+        thead { display: table-header-group; }
+        tr { page-break-inside: avoid; break-inside: avoid; }
         button, nav, header, footer, .print-hidden, .print\\:hidden {
           display: none !important;
         }
@@ -744,6 +1056,7 @@ function wrapHtmlPage(contentHtml: string, title: string, pageFormat: 'A4 portra
       <div class="page">
         ${contentHtml}
       </div>
+      ${autoFitScript}
     </body>
     </html>
   `;

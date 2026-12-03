@@ -33,7 +33,7 @@ import {
   Wand2, Download, Printer, Calendar, User, DoorOpen, X, 
   Filter, Search, BookOpen, Table, LayoutGrid, AlertCircle, Scissors, Eye, CheckCircle2,
   Sliders, UserCheck, UserX, RefreshCw, FileText, CheckSquare, Layers, ShieldCheck, Sparkles, FileUp,
-  Users, Trash2, Ban, ChevronDown, ChevronUp, UserPlus, Edit2, FileDown
+  Users, Trash2, Ban, ChevronDown, ChevronUp, UserPlus, Edit2, FileDown, Lock, ArrowLeft, ArrowRight
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import * as XLSX from 'xlsx';
@@ -43,7 +43,7 @@ import {
   generateConvocationsHtml, 
   generateHallTimetableHtml, 
   generateMasterGridHtml, 
-  generateDailySignSheetHtml,
+  generateDailySignSheetByDayHtml,
   getArabicDayName,
   printHtmlDirectly,
   sanitizeOklchInClonedDoc,
@@ -183,6 +183,11 @@ export default function AllocationPage() {
   const [examStartDate, setExamStartDate] = useState('');
   const [examEndDate, setExamEndDate] = useState('');
   
+  // Sequential 4-step workflow inside AllocationPage:
+  // 1: الأساتذة | 2: ضوابط ونطاق التوزيع | 3: توليد التوزيع والمراجعة | 4: الطباعة والتصدير
+  const [allocStep, setAllocStep] = useState<1 | 2 | 3 | 4>(1);
+  const [rulesStepConfirmed, setRulesStepConfirmed] = useState<boolean>(false);
+
   // Print Modal state
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showLivePrintPreview, setShowLivePrintPreview] = useState(false);
@@ -191,7 +196,10 @@ export default function AllocationPage() {
   const [selectedLevels, setSelectedLevels] = useState<string[]>(['level1', 'level2', 'level3']);
   const [customExamTitle, setCustomExamTitle] = useState('');
   const [printOnlyAssigned, setPrintOnlyAssigned] = useState(true);
-  const [selectedExamForSign, setSelectedExamForSign] = useState<string>('');
+  const [selectedDateForSign, setSelectedDateForSign] = useState<string>('');
+  const [selectedPeriodForSign, setSelectedPeriodForSign] = useState<'all' | 'morning' | 'afternoon'>('all');
+  const [hallsOrientation, setHallsOrientation] = useState<'landscape' | 'portrait'>('landscape');
+  const [hallsFitOnePage, setHallsFitOnePage] = useState(true);
   const [masterOrientation, setMasterOrientation] = useState<'landscape' | 'portrait'>('landscape');
   const [masterFitOnePage, setMasterFitOnePage] = useState(true);
 
@@ -696,8 +704,14 @@ export default function AllocationPage() {
         }
       }
       setAssignments(aData || []);
+      if (Array.isArray(aData) && aData.length > 0) {
+        setRulesStepConfirmed(true);
+      }
       if (eData && eData.length > 0) {
-        setSelectedExamForSign(String(eData[0].id));
+        const sortedDates = Array.from(new Set<string>(eData.map((ex: Exam) => String(ex.date || '')).filter(Boolean))).sort();
+        if (sortedDates.length > 0) {
+          setSelectedDateForSign(sortedDates[0]);
+        }
       }
       setLoading(false);
     }).catch(console.error);
@@ -851,12 +865,36 @@ export default function AllocationPage() {
     )
   );
 
+  const availableSignDates: string[] = Array.from(
+    new Set<string>((activeExams.length > 0 ? activeExams : exams).map(ex => String(ex.date || '')).filter(Boolean))
+  ).sort();
+
+  useEffect(() => {
+    if (availableSignDates.length > 0 && (!selectedDateForSign || !availableSignDates.includes(selectedDateForSign))) {
+      setSelectedDateForSign(availableSignDates[0]);
+    }
+  }, [availableSignDates, selectedDateForSign]);
+
   // Available teachers pool (excluding demo teachers when real teachers exist, and always excluding exempt teachers)
   const realTeachers = teachers.filter(t => !isDemoTeacher(t));
   const baseTeacherPool = realTeachers.length > 0 ? realTeachers : teachers;
   const availableTeachers = baseTeacherPool.filter(t => !t.isExempt);
   const selectedTeachersForGen = availableTeachers.filter(t => t.id && selectedTeacherIds.includes(String(t.id)));
   const selectedExamsForGen = exams.filter(ex => doesExamMatchGenerationLevels(ex, generationLevels));
+
+  // Sequential wizard lock states
+  const isAllocStep1Complete = availableTeachers.length > 0 && selectedTeachersForGen.length > 0;
+  const isAllocStep2Complete = isAllocStep1Complete && generationLevels.length > 0 && (rulesStepConfirmed || assignments.length > 0);
+  const isAllocStep3Complete = isAllocStep2Complete && assignments.length > 0;
+
+  useEffect(() => {
+    if (loading) return;
+    if (allocStep > 1 && !isAllocStep1Complete) {
+      setAllocStep(1);
+    } else if (allocStep === 4 && assignments.length === 0) {
+      setAllocStep(3);
+    }
+  }, [loading, allocStep, isAllocStep1Complete, assignments.length]);
 
   const getExamCountForLevel = (lvl: GradeLevelKey) =>
     exams.filter(ex => doesExamMatchGenerationLevels(ex, [lvl])).length;
@@ -1137,8 +1175,8 @@ export default function AllocationPage() {
         currentExams = [...currentExams, ...fallbackExams];
         setExams(currentExams);
         matchingExams = fallbackExams;
-        if (!selectedExamForSign && fallbackExams[0]?.id) {
-          setSelectedExamForSign(String(fallbackExams[0].id));
+        if (!selectedDateForSign && fallbackExams[0]?.date) {
+          setSelectedDateForSign(String(fallbackExams[0].date));
         }
       }
 
@@ -1172,6 +1210,7 @@ export default function AllocationPage() {
       const newTeachers = await api.get('/api/teachers');
       setAssignments(newAssignments);
       setTeachers(normalizeTeacherList(newTeachers));
+      setRulesStepConfirmed(true);
 
       // Align active tab with what user chose to generate
       if (generationLevels.length === 1) {
@@ -1263,6 +1302,7 @@ export default function AllocationPage() {
       setAssignments([]);
       setTeachers(normalizeTeacherList(newTeachers));
       setShowClearAssignmentsConfirm(false);
+      if (allocStep === 4) setAllocStep(3);
       toast.success('تم تفريغ جدول الحراسة بنجاح');
     } catch (e) {
       console.error(e);
@@ -1473,7 +1513,9 @@ export default function AllocationPage() {
 
     toast.loading('جاري توليد ملف PDF عالي الجودة...', { id: 'pdf-gen' });
 
-    const isLandscape = docType === 'halls' || docType === 'master';
+    const isLandscape =
+      (docType === 'halls' && hallsOrientation === 'landscape') ||
+      (docType === 'master' && masterOrientation === 'landscape');
 
     const docFileName = docType === 'convocations' 
       ? `استدعاءات_حراسة_الأساتذة_${schoolYear}.pdf`
@@ -1481,7 +1523,7 @@ export default function AllocationPage() {
       ? `جدول_حراسة_القاعات_${schoolYear}.pdf`
       : docType === 'master'
       ? `الجدول_العام_الملون_${schoolYear}.pdf`
-      : `محضر_حضور_وحراسة_${schoolYear}.pdf`;
+      : `محضر_امضاء_${selectedDateForSign || schoolYear}.pdf`;
 
     const opt = {
       margin: [0.15, 0.15, 0.25, 0.15] as [number, number, number, number],
@@ -1575,20 +1617,32 @@ export default function AllocationPage() {
       }
       html = generateConvocationsHtml(cards, settings);
     } else if (docType === 'halls') {
-      html = generateHallTimetableHtml(activeHallsForSession, resolvedActiveExams, assignments, teachers, settings);
+      html = generateHallTimetableHtml(
+        activeHallsForSession,
+        resolvedActiveExams,
+        assignments,
+        teachers,
+        settings,
+        hallsOrientation,
+        hallsFitOnePage
+      );
     } else if (docType === 'master') {
       html = generateMasterGridHtml(teachers, resolvedActiveExams, assignments, halls, settings, masterOrientation, masterFitOnePage);
     } else if (docType === 'daily_sign') {
-      const exam = exams.find(e => String(e.id) === String(selectedExamForSign)) || activeExams[0];
-      if (!exam) {
-        toast.error('يرجى اختيار مادة الاختبار المراد طباعة محضر حضورها');
+      const targetDate = selectedDateForSign || availableSignDates[0];
+      if (!targetDate) {
+        toast.error('يرجى تحديد اليوم المراد طباعة محضر الإمضاء له');
         return;
       }
-      const resolvedExam = {
-        ...exam,
-        timeRange: resolveExamEffectiveTimeRange(exam, systemSettings)
-      };
-      html = generateDailySignSheetHtml(resolvedExam, assignments, teachers, halls, settings);
+      html = generateDailySignSheetByDayHtml(
+        targetDate,
+        selectedPeriodForSign,
+        activeHallsForSession,
+        resolvedActiveExams,
+        assignments,
+        teachers,
+        settings
+      );
     }
 
     if (!html) return;
@@ -1753,246 +1807,119 @@ export default function AllocationPage() {
 
   return (
     <div className="space-y-4 lg:space-y-6 print:space-y-0 print:m-0">
-      {/* Top Banner Actions Card - Hirasa Pro Sleek Theme */}
+      {/* Top Banner + Sequential 4-Step Stepper */}
       <div className="flex flex-col gap-5 bg-[#121E36] p-5 lg:p-6 rounded-3xl border border-slate-800 shadow-xl print:hidden">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="p-3.5 bg-[#0099FF] rounded-2xl text-white shadow-lg shadow-sky-500/30 shrink-0 ring-4 ring-sky-500/20">
-            <LayoutGrid size={28} className="lg:w-8 lg:h-8" />
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="p-3.5 bg-[#0099FF] rounded-2xl text-white shadow-lg shadow-sky-500/30 shrink-0 ring-4 ring-sky-500/20">
+              <LayoutGrid size={28} className="lg:w-8 lg:h-8" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-xl lg:text-2xl font-black text-white leading-tight flex flex-wrap items-center gap-2">
+                <span>ضبط جداول حراسة الأساتذة</span>
+                <span className="text-xs bg-[#0099FF]/20 text-cyan-300 px-2.5 py-0.5 rounded-full border border-cyan-500/30 font-bold">نظام التتابع</span>
+              </h3>
+              <p className="text-xs lg:text-sm text-slate-400 mt-1 font-medium">
+                اتبع الخطوات بالتتابع: إدخال الأساتذة ← ضوابط التوزيع ← توليد ومراجعة التوزيع ← الطباعة والتصدير.
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h3 className="text-xl lg:text-2xl font-black text-white leading-tight flex flex-wrap items-center gap-2">
-              <span>ضبط جداول حراسة الأساتذة</span>
-              <span className="text-xs bg-[#0099FF]/20 text-cyan-300 px-2.5 py-0.5 rounded-full border border-cyan-500/30 font-bold">Hirasa Pro v4</span>
-            </h3>
-            <p className="text-xs lg:text-sm text-slate-400 mt-1 font-medium">
-              توزيع ذكي وعادل لمواد وقاعات الامتحان مع تحكم كامل بشروط الحراسة والطباعة المباشرة السريعة.
-            </p>
+
+          <div className="flex items-center gap-2 flex-wrap text-xs font-bold shrink-0">
+            <span className="px-3 py-1.5 rounded-xl bg-[#182643] border border-slate-700 text-cyan-300">
+              الأساتذة المتاحون: {availableTeachers.length}
+            </span>
+            <span className="px-3 py-1.5 rounded-xl bg-[#182643] border border-slate-700 text-emerald-300">
+              التكليفات: {assignments.length}
+            </span>
           </div>
         </div>
-        
-        <div className="flex flex-wrap items-center gap-2.5 pt-4 border-t border-slate-800/80">
-          <button 
-            onClick={() => setShowRulesPanel(!showRulesPanel)}
-            className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs lg:text-sm transition-all border cursor-pointer whitespace-nowrap shrink-0 ${
-              showRulesPanel 
-                ? 'bg-[#0099FF]/20 text-cyan-300 border-sky-500/50 ring-2 ring-sky-500/20' 
-                : 'bg-[#182643] text-slate-300 border-slate-700 hover:bg-[#1f3054] hover:text-white'
-            }`}
-            title="شروط التوزيع الذكي"
-          >
-            <Sliders size={17} />
-            <span>شروط وضوابط التوزيع</span>
-            <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-black">
-              {activeRulesCount}/4
-            </span>
-          </button>
 
-          <button 
-            onClick={handleOpenPrintModal}
-            className="flex items-center justify-center gap-2 bg-[#0099FF] hover:bg-sky-600 text-white px-5 py-2.5 rounded-2xl transition-all font-black text-xs lg:text-sm shadow-lg shadow-sky-500/30 active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
-            title="طباعة مباشرة للوثائق (الاستدعاءات، جدول القاعات، الجدول الملون، كشف الإمضاء)"
-          >
-            <Printer size={17} />
-            <span>طباعة الوثائق فوراً</span>
-          </button>
-
-          <button 
-            onClick={() => setShowTeachersSection(!showTeachersSection)}
-            className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl cursor-pointer transition-all font-bold text-xs lg:text-sm shadow-sm border whitespace-nowrap shrink-0 ${
-              showTeachersSection
-                ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50 ring-2 ring-cyan-500/20'
-                : 'bg-[#182643] text-cyan-300 border-cyan-500/30 hover:bg-[#1f3054]'
-            }`}
-            title="إظهار أو إخفاء خانة قائمة الأساتذة وإدارة الإعفاءات"
-          >
-            <Users size={17} />
-            <span>قائمة الأساتذة ({teachers.length})</span>
-            {teachers.filter(t => t.isExempt).length > 0 && (
-              <span className="bg-rose-500/25 text-rose-200 border border-rose-500/40 text-[10px] px-2 py-0.5 rounded-full font-black">
-                {teachers.filter(t => t.isExempt).length} معفى
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openAddTeacherForm(null)}
-            className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl transition-all font-black text-xs lg:text-sm shadow-md border cursor-pointer whitespace-nowrap shrink-0 ${
-              showTeachersSection && (showAddTeacherForm || editingTeacher)
-                ? 'bg-sky-600 text-white border-sky-400'
-                : 'bg-[#0099FF]/20 text-sky-200 border-sky-500/40 hover:bg-[#0099FF]/30'
-            }`}
-          >
-            <UserPlus size={17} />
-            <span>{showTeachersSection && (showAddTeacherForm || editingTeacher) ? 'إغلاق نموذج الإضافة' : 'إضافة أستاذ'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setShowTeachersSection(true);
-              setShowAddTeacherForm(false);
-              setEditingTeacher(null);
-              setShowAutoAddInline(prev => !prev);
-            }}
-            className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl transition-all font-black text-xs lg:text-sm border cursor-pointer whitespace-nowrap shrink-0 ${
-              showTeachersSection && showAutoAddInline
-                ? 'bg-cyan-600 text-white border-cyan-400'
-                : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/25'
-            }`}
-          >
-            <Sparkles size={16} />
-            <span>إضافة الأساتذة تلقائياً</span>
-          </button>
-
-          <label 
-            className="flex items-center justify-center gap-2 bg-[#182643] text-emerald-300 border border-emerald-500/30 hover:bg-[#1f3054] px-4 py-2.5 rounded-2xl cursor-pointer transition-all font-bold text-xs lg:text-sm whitespace-nowrap shrink-0"
-            title="استيراد قائمة الأساتذة من ملف إكسل"
-          >
-            <FileUp size={17} />
-            <span>استيراد الأساتذة</span>
-            <input type="file" className="hidden" accept=".xlsx, .xls, .csv" onChange={handleTeacherFileUpload} />
-          </label>
-
-          <button 
-            onClick={exportToExcel}
-            className="flex items-center justify-center gap-2 bg-emerald-500/10 text-emerald-400 px-4 py-2.5 rounded-2xl hover:bg-emerald-500/20 transition-all font-bold border border-emerald-500/30 text-xs lg:text-sm cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Download size={17} />
-            <span>Excel</span>
-          </button>
-
-          {assignments.length > 0 && (
-            <button 
-              onClick={() => setShowClearAssignmentsConfirm(true)}
-              className="flex items-center justify-center gap-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 px-3.5 py-2.5 rounded-2xl transition-all font-bold border border-rose-500/30 text-xs lg:text-sm cursor-pointer whitespace-nowrap shrink-0"
-              title="تفريغ جدول الحراسة بالكامل للبدء من جديد"
-            >
-              <X size={16} />
-              <span>تفريغ الجدول</span>
-            </button>
-          )}
-
-          <button 
-            onClick={handleGenerate}
-            disabled={generating}
-            className="flex items-center justify-center gap-2 bg-purple-600 hover:bg-purple-700 text-white px-5 py-2.5 rounded-2xl transition-all font-black shadow-lg shadow-purple-500/30 active:scale-95 disabled:opacity-50 text-xs lg:text-sm cursor-pointer whitespace-nowrap shrink-0 w-full sm:w-auto lg:mr-auto"
-          >
-            {generating ? <div className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full" /> : <Wand2 size={17} />}
-            <span>توليد التوزيع الذكي</span>
-          </button>
+        {/* Sequential Stepper */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-4 border-t border-slate-800/80">
+          {[
+            {
+              step: 1 as const,
+              title: '1. قائمة الأساتذة',
+              subtitle: availableTeachers.length > 0 ? `${selectedTeachersForGen.length} محدد للحراسة` : 'أدخل الأساتذة أولاً',
+              done: isAllocStep1Complete,
+              unlocked: true,
+              lockReason: ''
+            },
+            {
+              step: 2 as const,
+              title: '2. ضوابط التوزيع',
+              subtitle: `القواعد (${activeRulesCount}/4) ونطاق السنوات`,
+              done: isAllocStep2Complete,
+              unlocked: isAllocStep1Complete,
+              lockReason: 'أدخل وحدد الأساتذة في الخطوة الأولى أولاً'
+            },
+            {
+              step: 3 as const,
+              title: '3. توليد التوزيع',
+              subtitle: assignments.length > 0 ? `${assignments.length} تكليف مُولّد` : 'توليد ومراجعة الجدول',
+              done: isAllocStep3Complete,
+              unlocked: isAllocStep2Complete,
+              lockReason: 'أكمل خطوة ضوابط التوزيع أولاً'
+            },
+            {
+              step: 4 as const,
+              title: '4. الطباعة والتصدير',
+              subtitle: 'الاستدعاءات، القاعات، الإمضاء',
+              done: false,
+              unlocked: isAllocStep3Complete,
+              lockReason: 'قم بتوليد جدول الحراسة أولاً قبل الانتقال للطباعة'
+            }
+          ].map((item) => {
+            const isActive = allocStep === item.step;
+            return (
+              <button
+                key={item.step}
+                type="button"
+                onClick={() => {
+                  if (!item.unlocked) {
+                    toast.error(item.lockReason);
+                    return;
+                  }
+                  setAllocStep(item.step);
+                }}
+                className={`p-3.5 rounded-2xl border text-right transition-all flex items-center justify-between gap-2.5 ${
+                  isActive
+                    ? 'bg-[#0099FF] text-white border-sky-400 shadow-lg shadow-sky-500/25 cursor-pointer'
+                    : item.unlocked
+                    ? item.done
+                      ? 'bg-emerald-500/10 text-emerald-200 border-emerald-500/35 hover:bg-emerald-500/20 cursor-pointer'
+                      : 'bg-[#182643] text-slate-200 border-slate-700 hover:border-cyan-500/50 cursor-pointer'
+                    : 'bg-[#091021]/60 text-slate-500 border-slate-800/80 opacity-65 cursor-not-allowed'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="font-black text-xs sm:text-sm truncate">{item.title}</div>
+                  <div className={`text-[10px] mt-0.5 truncate ${isActive ? 'text-sky-100' : 'text-slate-400'}`}>
+                    {item.subtitle}
+                  </div>
+                </div>
+                <div className="shrink-0">
+                  {!item.unlocked ? (
+                    <Lock size={16} className="text-slate-500" />
+                  ) : item.done && !isActive ? (
+                    <CheckCircle2 size={18} className="text-emerald-400" />
+                  ) : (
+                    <span className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-black ${
+                      isActive ? 'bg-white/20 text-white' : 'bg-[#091021] text-slate-300'
+                    }`}>
+                      {item.step}
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Smart Rules Options Settings Panel */}
-      {showRulesPanel && (
-        <div className="bg-[#121E36] p-5 rounded-3xl border border-sky-500/30 shadow-xl space-y-4 print:hidden animate-in fade-in duration-200">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 text-cyan-400 font-bold text-sm">
-              <ShieldCheck size={20} />
-              <span>ضوابط وقواعد التوزيع الآلي للحراسة (وفق معايير Hirasa Pro):</span>
-            </div>
-            <button 
-              onClick={() => setShowRulesPanel(false)}
-              className="text-slate-400 hover:text-white text-xs font-bold"
-            >
-              إخفاء النافذة ✕
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div className="bg-[#182643] p-3.5 rounded-2xl border border-slate-700 space-y-1">
-              <label className="text-xs font-bold text-slate-300 block">عدد الحراس في كل قاعة:</label>
-              <select
-                value={defaultProctorsPerHall}
-                onChange={(e) => setDefaultProctorsPerHall(Number(e.target.value))}
-                className="w-full text-xs font-bold rounded-xl border border-slate-600 p-2 bg-[#091021] text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-              >
-                <option value={1}>حارس واحد لكل قاعة (1)</option>
-                <option value={2}>حارسان لكل قاعة (2 - افتراضي)</option>
-                <option value={3}>ثلاثة حراس لكل قاعة (3)</option>
-              </select>
-            </div>
-
-            <div className="bg-[#182643] p-3.5 rounded-2xl border border-slate-700 space-y-1">
-              <label className="text-xs font-bold text-amber-300 block">حراس الاحتياط لكل فترة (صباح/مساء):</label>
-              <select
-                value={reserveProctorsPerPeriod}
-                onChange={(e) => setReserveProctorsPerPeriod(Number(e.target.value))}
-                className="w-full text-xs font-bold rounded-xl border border-slate-600 p-2 bg-[#091021] text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
-              >
-                <option value={0}>بدون حراس احتياط (0)</option>
-                <option value={1}>حارس احتياط واحد (1 - موصى به)</option>
-                <option value={2}>حارسان احتياط لكل فترة (2)</option>
-                <option value={3}>ثلاثة حراس احتياط لكل فترة (3)</option>
-              </select>
-            </div>
-
-            <label className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 bg-[#182643] ${
-              maxOnePerDay ? 'border-sky-500 ring-2 ring-sky-500/20' : 'border-slate-700'
-            }`}>
-              <input 
-                type="checkbox"
-                checked={maxOnePerDay}
-                onChange={(e) => setMaxOnePerDay(e.target.checked)}
-                className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500 mt-0.5 cursor-pointer"
-              />
-              <div>
-                <span className="text-xs font-bold block text-white">فترة واحدة يومياً</span>
-                <span className="text-[11px] text-slate-400 block">منع حراسة فترتين في نفس اليوم للأستاذ</span>
-              </div>
-            </label>
-
-            <label className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 bg-[#182643] ${
-              avoidSpecialty ? 'border-sky-500 ring-2 ring-sky-500/20' : 'border-slate-700'
-            }`}>
-              <input 
-                type="checkbox"
-                checked={avoidSpecialty}
-                onChange={(e) => setAvoidSpecialty(e.target.checked)}
-                className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500 mt-0.5 cursor-pointer"
-              />
-              <div>
-                <span className="text-xs font-bold block text-white">تجنب مادة التخصص</span>
-                <span className="text-[11px] text-slate-400 block">عدم تكليف أستاذ الرياضيات بحراسة الرياضيات</span>
-              </div>
-            </label>
-
-            <label className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 bg-[#182643] ${
-              exemptOnOwnSubjectDay ? 'border-sky-500 ring-2 ring-sky-500/20' : 'border-slate-700'
-            }`}>
-              <input 
-                type="checkbox"
-                checked={exemptOnOwnSubjectDay}
-                onChange={(e) => setExemptOnOwnSubjectDay(e.target.checked)}
-                className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500 mt-0.5 cursor-pointer"
-              />
-              <div>
-                <span className="text-xs font-bold block text-white">إعفاء فترة امتحان المادة</span>
-                <span className="text-[11px] text-slate-400 block">إعفاء تام للأستاذ أثناء امتحان مادته لمرافقة تلاميذه</span>
-              </div>
-            </label>
-
-            <label className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 bg-[#182643] ${
-              oneDayOff ? 'border-sky-500 ring-2 ring-sky-500/20' : 'border-slate-700'
-            }`}>
-              <input 
-                type="checkbox"
-                checked={oneDayOff}
-                onChange={(e) => setOneDayOff(e.target.checked)}
-                className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500 mt-0.5 cursor-pointer"
-              />
-              <div>
-                <span className="text-xs font-bold block text-white">يوم راحة للأستاذ</span>
-                <span className="text-[11px] text-slate-400 block">منح الأستاذ يوماً واحداً بدون حراسة إن أمكن</span>
-              </div>
-            </label>
-          </div>
-        </div>
-      )}
-
-      {/* Dedicated Teachers List, Add Teacher & Exemptions Panel (في خانة ضبط جداول الحراسة) */}
-      {showTeachersSection && (
+      {/* STEP 1: Dedicated Teachers List, Add Teacher & Exemptions Panel */}
+      {allocStep === 1 && (
         <div className="bg-[#121E36] p-5 rounded-3xl border border-cyan-500/30 shadow-xl space-y-4 print:hidden animate-in fade-in duration-200">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div className="flex items-center gap-3">
@@ -2106,15 +2033,6 @@ export default function AllocationPage() {
               >
                 <Eye size={14} />
                 <span>تكبير</span>
-              </button>
-
-              <button
-                onClick={() => setShowTeachersSection(false)}
-                className="flex items-center gap-1 bg-[#091021] hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
-                title="طي الخانة"
-              >
-                <ChevronUp size={15} />
-                <span>إخفاء</span>
               </button>
             </div>
           </div>
@@ -2507,11 +2425,143 @@ export default function AllocationPage() {
               </div>
             );
           })()}
+
+          {/* Step 1 Footer Navigation */}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-800">
+            <div className="text-xs font-bold text-slate-400">
+              {isAllocStep1Complete
+                ? `تم تحديد ${selectedTeachersForGen.length} أستاذ متاح للمشاركة في الحراسة.`
+                : 'يرجى إدخال قائمة الأساتذة وتحديد أستاذ واحد متاح على الأقل للمتابعة.'}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (availableTeachers.length === 0) {
+                  toast.error('يرجى إدخال قائمة الأساتذة المتاحين أولاً');
+                  return;
+                }
+                if (selectedTeachersForGen.length === 0) {
+                  toast.error('يرجى تحديد أستاذ واحد على الأقل للمشاركة في التوزيع');
+                  return;
+                }
+                setAllocStep(2);
+              }}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#0099FF] hover:bg-sky-500 text-white px-6 py-2.5 rounded-2xl font-black text-xs sm:text-sm shadow-lg shadow-sky-500/25 cursor-pointer transition-all"
+            >
+              <span>التالي: ضوابط التوزيع</span>
+              <ArrowLeft size={16} />
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Generation Scope Selector Card (اختيار السنوات والأساتذة المعنيين بالتوليد حسب الفصل المختار) */}
-      <div className="bg-[#121E36] p-4 lg:p-5 rounded-3xl border border-slate-800 shadow-xl space-y-4 print:hidden">
+      {/* STEP 2: Smart Rules + Generation Scope Selector */}
+      {allocStep === 2 && (
+        <div className="space-y-4 print:hidden animate-in fade-in duration-200">
+          {/* Smart Rules Options Settings Panel */}
+          <div className="bg-[#121E36] p-5 rounded-3xl border border-sky-500/30 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-cyan-400 font-bold text-sm">
+                <ShieldCheck size={20} />
+                <span>ضوابط وقواعد التوزيع الآلي للحراسة:</span>
+              </div>
+              <span className="text-[11px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2.5 py-0.5 rounded-full font-black">
+                {activeRulesCount}/4 قواعد مفعلة
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="bg-[#182643] p-3.5 rounded-2xl border border-slate-700 space-y-1">
+                <label className="text-xs font-bold text-slate-300 block">عدد الحراس في كل قاعة:</label>
+                <select
+                  value={defaultProctorsPerHall}
+                  onChange={(e) => setDefaultProctorsPerHall(Number(e.target.value))}
+                  className="w-full text-xs font-bold rounded-xl border border-slate-600 p-2 bg-[#091021] text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                >
+                  <option value={1}>حارس واحد لكل قاعة (1)</option>
+                  <option value={2}>حارسان لكل قاعة (2 - افتراضي)</option>
+                  <option value={3}>ثلاثة حراس لكل قاعة (3)</option>
+                </select>
+              </div>
+
+              <div className="bg-[#182643] p-3.5 rounded-2xl border border-slate-700 space-y-1">
+                <label className="text-xs font-bold text-amber-300 block">حراس الاحتياط لكل فترة (صباح/مساء):</label>
+                <select
+                  value={reserveProctorsPerPeriod}
+                  onChange={(e) => setReserveProctorsPerPeriod(Number(e.target.value))}
+                  className="w-full text-xs font-bold rounded-xl border border-slate-600 p-2 bg-[#091021] text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  <option value={0}>بدون حراس احتياط (0)</option>
+                  <option value={1}>حارس احتياط واحد (1 - موصى به)</option>
+                  <option value={2}>حارسان احتياط لكل فترة (2)</option>
+                  <option value={3}>ثلاثة حراس احتياط لكل فترة (3)</option>
+                </select>
+              </div>
+
+              <label className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 bg-[#182643] ${
+                maxOnePerDay ? 'border-sky-500 ring-2 ring-sky-500/20' : 'border-slate-700'
+              }`}>
+                <input 
+                  type="checkbox"
+                  checked={maxOnePerDay}
+                  onChange={(e) => setMaxOnePerDay(e.target.checked)}
+                  className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500 mt-0.5 cursor-pointer"
+                />
+                <div>
+                  <span className="text-xs font-bold block text-white">فترة واحدة يومياً</span>
+                  <span className="text-[11px] text-slate-400 block">منع حراسة فترتين في نفس اليوم للأستاذ</span>
+                </div>
+              </label>
+
+              <label className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 bg-[#182643] ${
+                avoidSpecialty ? 'border-sky-500 ring-2 ring-sky-500/20' : 'border-slate-700'
+              }`}>
+                <input 
+                  type="checkbox"
+                  checked={avoidSpecialty}
+                  onChange={(e) => setAvoidSpecialty(e.target.checked)}
+                  className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500 mt-0.5 cursor-pointer"
+                />
+                <div>
+                  <span className="text-xs font-bold block text-white">تجنب مادة التخصص</span>
+                  <span className="text-[11px] text-slate-400 block">عدم تكليف أستاذ الرياضيات بحراسة الرياضيات</span>
+                </div>
+              </label>
+
+              <label className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 bg-[#182643] ${
+                exemptOnOwnSubjectDay ? 'border-sky-500 ring-2 ring-sky-500/20' : 'border-slate-700'
+              }`}>
+                <input 
+                  type="checkbox"
+                  checked={exemptOnOwnSubjectDay}
+                  onChange={(e) => setExemptOnOwnSubjectDay(e.target.checked)}
+                  className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500 mt-0.5 cursor-pointer"
+                />
+                <div>
+                  <span className="text-xs font-bold block text-white">إعفاء فترة امتحان المادة</span>
+                  <span className="text-[11px] text-slate-400 block">إعفاء تام للأستاذ أثناء امتحان مادته لمرافقة تلاميذه</span>
+                </div>
+              </label>
+
+              <label className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 bg-[#182643] ${
+                oneDayOff ? 'border-sky-500 ring-2 ring-sky-500/20' : 'border-slate-700'
+              }`}>
+                <input 
+                  type="checkbox"
+                  checked={oneDayOff}
+                  onChange={(e) => setOneDayOff(e.target.checked)}
+                  className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500 mt-0.5 cursor-pointer"
+                />
+                <div>
+                  <span className="text-xs font-bold block text-white">يوم راحة للأستاذ</span>
+                  <span className="text-[11px] text-slate-400 block">منح الأستاذ يوماً واحداً بدون حراسة إن أمكن</span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          {/* Generation Scope Selector Card */}
+          <div className="bg-[#121E36] p-4 lg:p-5 rounded-3xl border border-slate-800 shadow-xl space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2.5 flex-wrap">
             <div className="p-2 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/30">
@@ -2718,7 +2768,7 @@ export default function AllocationPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setShowTeachersSection(true);
+                  setAllocStep(1);
                   setTeacherSectionFilter('active');
                 }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0099FF]/20 hover:bg-[#0099FF]/30 text-cyan-300 border border-cyan-500/30 text-xs font-bold transition-all cursor-pointer"
@@ -2729,10 +2779,77 @@ export default function AllocationPage() {
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Control Toolbar: Term-Aware Cohort Tabs, View Mode, Search & Filters */}
-      <div className="bg-[#121E36] p-4 lg:p-5 rounded-3xl border border-slate-800 shadow-xl flex flex-col gap-4 print:hidden">
+        {/* Step 2 Footer Navigation */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={() => setAllocStep(1)}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#182643] hover:bg-[#1f3054] text-slate-200 border border-slate-700 px-5 py-2.5 rounded-2xl font-bold text-xs sm:text-sm cursor-pointer transition-all"
+          >
+            <ArrowRight size={16} />
+            <span>السابق: قائمة الأساتذة</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (generationLevels.length === 0) {
+                toast.error('يرجى تحديد سنة دراسية واحدة على الأقل لاختبارات التوليد');
+                return;
+              }
+              setRulesStepConfirmed(true);
+              setAllocStep(3);
+            }}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#0099FF] hover:bg-sky-500 text-white px-6 py-2.5 rounded-2xl font-black text-xs sm:text-sm shadow-lg shadow-sky-500/25 cursor-pointer transition-all"
+          >
+            <span>التالي: توليد التوزيع والمراجعة</span>
+            <ArrowLeft size={16} />
+          </button>
+        </div>
+      </div>
+    </div>
+      )}
+
+      {/* STEP 3: Generate & Review */}
+      {allocStep === 3 && (
+        <div className="space-y-4 print:hidden animate-in fade-in duration-200">
+          {/* Generation Trigger Bar */}
+          <div className="bg-[#121E36] p-4 lg:p-5 rounded-3xl border border-purple-500/30 shadow-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+            <div>
+              <h4 className="text-sm lg:text-base font-black text-white flex items-center gap-2">
+                <Wand2 size={18} className="text-purple-400" />
+                <span>توليد ومراجعة جدول الحراسة الذكي</span>
+              </h4>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {selectedTeachersForGen.length} أستاذ مشارك • {selectedExamsForGen.length} اختبار • {defaultProctorsPerHall} حارس/قاعة • {reserveProctorsPerPeriod} احتياط/فترة
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {assignments.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowClearAssignmentsConfirm(true)}
+                  className="flex items-center justify-center gap-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 px-4 py-2.5 rounded-2xl transition-all font-bold border border-rose-500/30 text-xs lg:text-sm cursor-pointer"
+                >
+                  <X size={16} />
+                  <span>تفريغ الجدول</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleGenerate}
+                disabled={generating}
+                className="flex items-center justify-center gap-2 bg-purple-600 hover:bg-purple-700 text-white px-6 py-2.5 rounded-2xl transition-all font-black shadow-lg shadow-purple-500/30 active:scale-95 disabled:opacity-50 text-xs lg:text-sm cursor-pointer"
+              >
+                {generating ? <div className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full" /> : <Wand2 size={17} />}
+                <span>{assignments.length > 0 ? 'إعادة توليد التوزيع الذكي' : 'توليد التوزيع الذكي'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Control Toolbar: Term-Aware Cohort Tabs, View Mode, Search & Filters */}
+          <div className="bg-[#121E36] p-4 lg:p-5 rounded-3xl border border-slate-800 shadow-xl flex flex-col gap-4">
         <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
           {/* Cohort Tabs */}
           <div className="flex items-center gap-1.5 p-1.5 bg-[#091021] rounded-2xl flex-wrap border border-slate-800">
@@ -2942,8 +3059,10 @@ export default function AllocationPage() {
           </div>
         </div>
       </div>
+        </div>
+      )}
 
-      {/* Main Print Modal */}
+      {/* Main Print Modal (Fallback if opened directly) */}
       {showPrintModal && createPortal(
         <div className="fixed inset-0 z-[99990] flex items-center justify-center p-2 sm:p-5 bg-black/70 backdrop-blur-md print:hidden">
           <div className="bg-[#121E36] rounded-3xl shadow-2xl w-full max-w-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90vh] border border-slate-800 text-slate-100">
@@ -3069,20 +3188,60 @@ export default function AllocationPage() {
                 </div>
               )}
 
+              {docType === 'halls' && (
+                <div className="bg-[#182643] border border-slate-700 p-3.5 rounded-2xl space-y-3">
+                  <span className="text-xs font-bold text-cyan-300 block">خيارات طباعة جدول القاعات:</span>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200">
+                      <span className="text-slate-400">اتجاه الورقة:</span>
+                      <select
+                        value={hallsOrientation}
+                        onChange={(e) => setHallsOrientation(e.target.value as 'landscape' | 'portrait')}
+                        className="bg-[#091021] border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-bold text-white outline-none"
+                      >
+                        <option value="landscape">أفقي (Landscape — موصى به)</option>
+                        <option value="portrait">عمودي (Portrait)</option>
+                      </select>
+                    </label>
+
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-300">
+                      <input 
+                        type="checkbox"
+                        checked={hallsFitOnePage}
+                        onChange={(e) => setHallsFitOnePage(e.target.checked)}
+                        className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500"
+                      />
+                      <span>احتواء الجدول في صفحة واحدة تلقائياً</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
               {docType === 'daily_sign' && (
-                <div className="bg-[#182643] border border-slate-700 p-3.5 rounded-2xl space-y-2">
-                  <label className="text-xs font-bold text-purple-300 block">اختر مادة الاختبار لطباعة محضر إمضاء حراسها:</label>
-                  <select
-                    value={selectedExamForSign}
-                    onChange={(e) => setSelectedExamForSign(e.target.value)}
-                    className="w-full text-xs font-bold rounded-xl border border-slate-700 p-2.5 bg-[#091021] text-white"
-                  >
-                    {activeExams.map(ex => (
-                      <option key={ex.id} value={ex.id}>
-                        {ex.subject} - {getArabicDayName(ex.date)} {ex.date} ({ex.period === 'morning' ? 'صباح' : 'مساء'})
-                      </option>
-                    ))}
-                  </select>
+                <div className="bg-[#182643] border border-slate-700 p-3.5 rounded-2xl space-y-3">
+                  <label className="text-xs font-bold text-purple-300 block">اختر اليوم والفترة لطباعة محضر الإمضاء اليومي (جميع القاعات):</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <select
+                      value={selectedDateForSign}
+                      onChange={(e) => setSelectedDateForSign(e.target.value)}
+                      className="w-full text-xs font-bold rounded-xl border border-slate-700 p-2.5 bg-[#091021] text-white"
+                    >
+                      {availableSignDates.map(d => (
+                        <option key={d} value={d}>
+                          {getArabicDayName(d)} — {d}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={selectedPeriodForSign}
+                      onChange={(e) => setSelectedPeriodForSign(e.target.value as 'all' | 'morning' | 'afternoon')}
+                      className="w-full text-xs font-bold rounded-xl border border-slate-700 p-2.5 bg-[#091021] text-white"
+                    >
+                      <option value="all">كل الفترات (صباح + مساء)</option>
+                      <option value="morning">الفترة الصباحية فقط</option>
+                      <option value="afternoon">الفترة المسائية فقط</option>
+                    </select>
+                  </div>
                 </div>
               )}
 
@@ -3449,6 +3608,9 @@ export default function AllocationPage() {
         </div>
       )}
 
+      {/* STEP 3 CONTINUED: Fairness & Workload Metrics Ribbon + Screen Views */}
+      {allocStep === 3 && (
+        <div className="space-y-4 print:hidden">
       {/* Fairness & Workload Metrics Ribbon */}
       {assignments.length > 0 && (
         <div className="bg-[#121E36] p-4 lg:p-5 rounded-3xl border border-slate-800 shadow-xl grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 print:hidden">
@@ -4044,6 +4206,319 @@ export default function AllocationPage() {
           </div>
         )}
       </div>
+
+          {/* Step 3 Footer Navigation */}
+          <div className="bg-[#121E36] p-4 rounded-3xl border border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setAllocStep(2)}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#182643] hover:bg-[#1f3054] text-slate-200 border border-slate-700 px-5 py-2.5 rounded-2xl font-bold text-xs sm:text-sm cursor-pointer transition-all"
+            >
+              <ArrowRight size={16} />
+              <span>السابق: ضوابط التوزيع</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (assignments.length === 0) {
+                  toast.error('يرجى توليد جدول الحراسة أولاً قبل الانتقال للطباعة');
+                  return;
+                }
+                setAllocStep(4);
+              }}
+              className={`w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 rounded-2xl font-black text-xs sm:text-sm transition-all ${
+                assignments.length > 0
+                  ? 'bg-[#0099FF] hover:bg-sky-500 text-white shadow-lg shadow-sky-500/25 cursor-pointer'
+                  : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed'
+              }`}
+            >
+              {assignments.length === 0 && <Lock size={15} />}
+              <span>التالي: الطباعة والتصدير</span>
+              <ArrowLeft size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 4: Dedicated Inline Print & Export Studio */}
+      {allocStep === 4 && (
+        <div className="bg-[#121E36] rounded-3xl border border-cyan-500/30 shadow-xl overflow-hidden print:hidden animate-in fade-in duration-200">
+          <div className="p-5 border-b border-slate-800 bg-[#091021]/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-[#0099FF] text-white flex items-center justify-center shadow-lg shadow-sky-500/25 shrink-0">
+                <Printer size={22} />
+              </div>
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-white">مركز الطباعة والتصدير المعتمد</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  اختر الوثيقة الإدارية المطلوبة، اضبط الخيارات، ثم اطبع مباشرة أو صدّر بصيغة Excel.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={exportToExcel}
+              className="flex items-center justify-center gap-2 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 px-4 py-2.5 rounded-2xl transition-all font-bold border border-emerald-500/35 text-xs cursor-pointer shrink-0"
+            >
+              <Download size={16} />
+              <span>تصدير الجدول الكامل (Excel)</span>
+            </button>
+          </div>
+
+          <div className="p-5 space-y-5">
+            {/* Institution Info Strip */}
+            <div className="bg-[#182643] border border-cyan-500/30 p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-slate-400 font-bold">المؤسسة التعليمية:</span>
+                <span className="font-extrabold text-white">{institutionName}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-slate-400 font-bold">مديرية التربية لولاية:</span>
+                <span className="font-extrabold text-white">{wilaya}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-slate-400 font-bold">الموسم:</span>
+                <span className="font-mono font-extrabold text-cyan-300">{schoolYear}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-slate-400 font-bold">الفصل:</span>
+                <span className="font-extrabold text-amber-300">{selectedTerm}</span>
+              </div>
+            </div>
+
+            {/* Cohort Filter inside Step 4 */}
+            <div className="bg-[#091021]/70 p-3 rounded-2xl border border-slate-800 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-slate-400 ml-1">نطاق الطباعة حسب الطور:</span>
+              {(!isThirdTerm
+                ? [
+                    { key: 'all' as SessionTab, label: `شامل (${exams.length})` },
+                    { key: 'first' as SessionTab, label: `السنة الأولى (${firstExams.length})` },
+                    { key: 'second' as SessionTab, label: `السنة الثانية (${secondExams.length})` },
+                    { key: 'third' as SessionTab, label: `السنة الثالثة (${thirdExams.length})` },
+                  ]
+                : [
+                    { key: 'first_second' as SessionTab, label: `السنوات 1 و 2 (${firstSecondExams.length})` },
+                    { key: 'third' as SessionTab, label: `البكالوريا التجريبي (${thirdExams.length})` },
+                    { key: 'all' as SessionTab, label: `شامل الطورين (${exams.length})` },
+                  ]
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveSession(tab.key)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    activeSession === tab.key
+                      ? 'bg-[#0099FF] text-white shadow-sm'
+                      : 'bg-[#182643] text-slate-300 hover:text-white border border-slate-700'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* 4 Document Types */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <button
+                type="button"
+                onClick={() => setDocType('convocations')}
+                className={`p-4 rounded-2xl font-bold text-xs flex flex-col items-center gap-2 transition-all border cursor-pointer ${
+                  docType === 'convocations'
+                    ? 'bg-[#0099FF] text-white border-sky-400 shadow-lg shadow-sky-500/30'
+                    : 'bg-[#182643] text-slate-300 border-slate-700 hover:text-white'
+                }`}
+              >
+                <FileText size={20} />
+                <span>1. استدعاءات الأساتذة</span>
+                <span className="text-[10px] opacity-80 font-normal">4 بالورقة (A4)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDocType('halls')}
+                className={`p-4 rounded-2xl font-bold text-xs flex flex-col items-center gap-2 transition-all border cursor-pointer ${
+                  docType === 'halls'
+                    ? 'bg-[#0099FF] text-white border-sky-400 shadow-lg shadow-sky-500/30'
+                    : 'bg-[#182643] text-slate-300 border-slate-700 hover:text-white'
+                }`}
+              >
+                <DoorOpen size={20} />
+                <span>2. جدول القاعات</span>
+                <span className="text-[10px] opacity-80 font-normal">مصفوفة القاعات والحراس</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDocType('master')}
+                className={`p-4 rounded-2xl font-bold text-xs flex flex-col items-center gap-2 transition-all border cursor-pointer ${
+                  docType === 'master'
+                    ? 'bg-[#0099FF] text-white border-sky-400 shadow-lg shadow-sky-500/30'
+                    : 'bg-[#182643] text-slate-300 border-slate-700 hover:text-white'
+                }`}
+              >
+                <Layers size={20} />
+                <span>3. الجدول الملون العام</span>
+                <span className="text-[10px] opacity-80 font-normal">شبكي ملون للأساتذة</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDocType('daily_sign')}
+                className={`p-4 rounded-2xl font-bold text-xs flex flex-col items-center gap-2 transition-all border cursor-pointer ${
+                  docType === 'daily_sign'
+                    ? 'bg-[#0099FF] text-white border-sky-400 shadow-lg shadow-sky-500/30'
+                    : 'bg-[#182643] text-slate-300 border-slate-700 hover:text-white'
+                }`}
+              >
+                <UserCheck size={20} />
+                <span>4. محضر الإمضاء اليومي</span>
+                <span className="text-[10px] opacity-80 font-normal">بالأيام — كل القاعات</span>
+              </button>
+            </div>
+
+            {/* Document-specific options */}
+            {docType === 'convocations' && (
+              <div className="bg-[#182643] border border-slate-700 p-4 rounded-2xl space-y-2.5">
+                <span className="text-xs font-bold text-cyan-300 block">خيارات طباعة استدعاءات الأساتذة:</span>
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200">
+                  <input 
+                    type="checkbox"
+                    checked={printOnlyAssigned}
+                    onChange={(e) => setPrintOnlyAssigned(e.target.checked)}
+                    className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500"
+                  />
+                  <span>طباعة الأساتذة المكلفين فقط ({printCards.length} استدعاء / {Math.ceil(printCards.length / 4)} صفحة A4)</span>
+                </label>
+              </div>
+            )}
+
+            {docType === 'halls' && (
+              <div className="bg-[#182643] border border-slate-700 p-4 rounded-2xl space-y-3">
+                <span className="text-xs font-bold text-cyan-300 block">خيارات طباعة جدول القاعات والاحتياط:</span>
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200">
+                    <span className="text-slate-400">اتجاه الورقة:</span>
+                    <select
+                      value={hallsOrientation}
+                      onChange={(e) => setHallsOrientation(e.target.value as 'landscape' | 'portrait')}
+                      className="bg-[#091021] border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white outline-none"
+                    >
+                      <option value="landscape">أفقي (Landscape — موصى به)</option>
+                      <option value="portrait">عمودي (Portrait)</option>
+                    </select>
+                  </label>
+
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200">
+                    <input 
+                      type="checkbox"
+                      checked={hallsFitOnePage}
+                      onChange={(e) => setHallsFitOnePage(e.target.checked)}
+                      className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500"
+                    />
+                    <span>احتواء وتصغير الجدول ليظهر كاملاً في صفحة واحدة بدون قصّ (Fit to Page)</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {docType === 'master' && (
+              <div className="bg-[#182643] border border-slate-700 p-4 rounded-2xl space-y-3">
+                <span className="text-xs font-bold text-cyan-300 block">خيارات طباعة الجدول العام الملون:</span>
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200">
+                    <span className="text-slate-400">اتجاه الورقة:</span>
+                    <select
+                      value={masterOrientation}
+                      onChange={(e) => setMasterOrientation(e.target.value as 'landscape' | 'portrait')}
+                      className="bg-[#091021] border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white outline-none"
+                    >
+                      <option value="landscape">أفقي (Landscape — يوصى به للجداول العريضة)</option>
+                      <option value="portrait">عمودي (Portrait)</option>
+                    </select>
+                  </label>
+
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200">
+                    <input 
+                      type="checkbox"
+                      checked={masterFitOnePage}
+                      onChange={(e) => setMasterFitOnePage(e.target.checked)}
+                      className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500"
+                    />
+                    <span>احتواء وتصغير الجدول ليتطابق مع صفحة واحدة تلقائياً (Fit to Page)</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {docType === 'daily_sign' && (
+              <div className="bg-[#182643] border border-slate-700 p-4 rounded-2xl space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-cyan-300">
+                    اختر اليوم المراد طباعة محضر الإمضاء له (يظهر جميع القاعات والحراس وخانة الإمضاء):
+                  </label>
+                  <span className="text-[11px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2.5 py-0.5 rounded-full font-bold">
+                    {activeHallsForSession.filter(h => h.assignedLevel !== 'excluded').length} قاعة مفعلة
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-400 mb-1">اليوم والتاريخ:</label>
+                    <select
+                      value={selectedDateForSign}
+                      onChange={(e) => setSelectedDateForSign(e.target.value)}
+                      className="w-full text-xs font-bold rounded-xl border border-slate-700 p-2.5 bg-[#091021] text-white outline-none focus:border-cyan-400"
+                    >
+                      {availableSignDates.map(d => {
+                        const dayExamCount = activeExams.filter(ex => ex.date === d).length;
+                        return (
+                          <option key={d} value={d}>
+                            {getArabicDayName(d)} — {d} ({dayExamCount} اختبار)
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-400 mb-1">الفترة الزمنية:</label>
+                    <select
+                      value={selectedPeriodForSign}
+                      onChange={(e) => setSelectedPeriodForSign(e.target.value as 'all' | 'morning' | 'afternoon')}
+                      className="w-full text-xs font-bold rounded-xl border border-slate-700 p-2.5 bg-[#091021] text-white outline-none focus:border-cyan-400"
+                    >
+                      <option value="all">اليوم كاملاً (الصباح + المساء)</option>
+                      <option value="morning">الفترة الصباحية فقط</option>
+                      <option value="afternoon">الفترة المسائية فقط</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Step 4 Footer Navigation & Print Trigger */}
+          <div className="p-4 sm:p-5 bg-[#091021] border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setAllocStep(3)}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#182643] hover:bg-[#1f3054] text-slate-200 border border-slate-700 px-5 py-2.5 rounded-2xl font-bold text-xs sm:text-sm cursor-pointer transition-all"
+            >
+              <ArrowRight size={16} />
+              <span>السابق: مراجعة التوزيع</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={executePrint}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-7 py-3 rounded-2xl font-black bg-[#0099FF] hover:bg-sky-500 text-white transition-all shadow-lg shadow-sky-500/30 text-xs sm:text-sm active:scale-95 cursor-pointer"
+            >
+              <Printer size={18} />
+              <span>بدء الطباعة المباشرة الآن</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Live Print Preview Modal Overlay */}
       {showLivePrintPreview && previewHtmlContent && createPortal(
