@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState, useCallback } from 'react';
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import {
   LayoutDashboard, Calendar, DoorOpen, Settings as SettingsIcon, Building2,
-  Layers, Menu, Save, CheckCircle2, Trash2, AlertTriangle, X, Sun, Moon, Globe
+  Layers, Menu, Save, CheckCircle2, Trash2, AlertTriangle, X, Sun, Moon, Globe, Lock,
+  ClipboardList, ShieldCheck, ArrowLeftRight, UserCheck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Toaster, toast } from 'react-hot-toast';
@@ -18,6 +19,7 @@ import {
   clearSavedWorkspace,
   syncPendingWorkspaceIfOnline,
   WORKSPACE_STATUS_EVENT,
+  DATA_CHANGED_EVENT,
   WorkspaceStatus
 } from './lib/api';
 import { useI18n } from './lib/i18n';
@@ -40,7 +42,7 @@ import PreferencesPage from './components/PreferencesPage';
 
 export default function App() {
   const { language, setLanguage, theme, toggleTheme, dir, t } = useI18n();
-  const [activeTab, setActiveTab] = useState('exams');
+  const [activeTab, setActiveTab] = useState('settings');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
@@ -52,6 +54,15 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [systemRole, setSystemRole] = useState<SystemRoleKey>('principal');
+  const [entryRoleChosen, setEntryRoleChosen] = useState(false);
+  const entryRoleChosenRef = useRef(false);
+  const [workflowLoaded, setWorkflowLoaded] = useState(false);
+  const [workflowProgress, setWorkflowProgress] = useState({
+    infoDone: false,
+    examsDone: false,
+    hallsDone: false,
+    classesDone: false,
+  });
 
   // Initialize workspace on app boot: wipe unsaved data or restore last saved snapshot
   useEffect(() => {
@@ -74,20 +85,51 @@ export default function App() {
     };
   }, []);
 
-  // Load saved/current activeRole whenever workspace boots or resets
-  useEffect(() => {
-    if (!workspaceReady) return;
-    api.get('/api/settings')
-      .then((data) => {
-        const r = data?.activeRole;
+  const refreshWorkflowProgress = useCallback(async () => {
+    try {
+      const [settingsData, examsData, hallsData, groupsData] = await Promise.all([
+        api.get('/api/settings').catch(() => null),
+        api.get('/api/exams').catch(() => []),
+        api.get('/api/halls').catch(() => []),
+        api.get('/api/exam_groups').catch(() => []),
+      ]);
+      const r = settingsData?.activeRole;
+      if (!entryRoleChosenRef.current) {
         if (r === 'manager' || r === 'principal' || r === 'advisor') {
           setSystemRole(r);
         } else {
           setSystemRole('principal');
         }
-      })
-      .catch(() => {});
-  }, [workspaceReady, workspaceEpoch]);
+      }
+      const examsCount = Array.isArray(examsData) ? examsData.length : 0;
+      const hallsCount = Array.isArray(hallsData) ? hallsData.length : 0;
+      const groupsCount = Array.isArray(groupsData) ? groupsData.length : 0;
+      const infoDone = Boolean(settingsData?.infoStepCompleted) || examsCount > 0 || hallsCount > 0;
+      const examsDone = infoDone && examsCount > 0;
+      const hallsDone = examsDone && hallsCount > 0;
+      const classesDone = hallsDone && groupsCount > 0;
+      setWorkflowProgress({ infoDone, examsDone, hallsDone, classesDone });
+    } catch {
+      // Keep previous progress on transient error
+    } finally {
+      setWorkflowLoaded(true);
+    }
+  }, []);
+
+  // Load saved/current activeRole & sequential workflow status whenever workspace boots, resets, or mutates
+  useEffect(() => {
+    if (!workspaceReady) return;
+    refreshWorkflowProgress();
+  }, [workspaceReady, workspaceEpoch, refreshWorkflowProgress]);
+
+  useEffect(() => {
+    if (!workspaceReady) return;
+    const onDataChanged = () => {
+      refreshWorkflowProgress();
+    };
+    window.addEventListener(DATA_CHANGED_EVENT, onDataChanged);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, onDataChanged);
+  }, [workspaceReady, refreshWorkflowProgress]);
 
   // Listen to dirty/saved status and live role changes across tabs & components
   useEffect(() => {
@@ -185,6 +227,10 @@ export default function App() {
     try {
       await clearSavedWorkspace();
       setWorkspaceStatus(getWorkspaceStatus());
+      setWorkflowProgress({ infoDone: false, examsDone: false, hallsDone: false, classesDone: false });
+      entryRoleChosenRef.current = false;
+      setEntryRoleChosen(false);
+      setActiveTab('settings');
       setWorkspaceEpoch(prev => prev + 1);
       setIsResetModalOpen(false);
       toast.success('تم مسح المحفوظ وإفراغ التطبيق بالكامل', { id: 'workspace-reset' });
@@ -195,14 +241,95 @@ export default function App() {
     }
   };
 
-  const tabs = [
-    { id: 'settings', label: 'معلومات المؤسسة', icon: Building2 },
-    { id: 'exams', label: 'جداول الاختبارات', icon: Calendar },
-    { id: 'halls', label: 'إعداد قاعات الامتحان', icon: DoorOpen },
-    { id: 'teachers', label: 'الأقسام والتفويج والقاعات', icon: Layers },
-    { id: 'dashboard', label: 'ضبط جداول حراسة الأساتذة', icon: LayoutDashboard },
-    { id: 'preferences', label: 'الإعدادات', icon: SettingsIcon },
-  ];
+  const handleEnterAsRole = (role: SystemRoleKey) => {
+    entryRoleChosenRef.current = true;
+    setSystemRole(role);
+    setEntryRoleChosen(true);
+    setActiveTab('settings');
+    window.dispatchEvent(new CustomEvent('hirasa:role-change', { detail: role }));
+  };
+
+  const isAdvisor = systemRole === 'advisor';
+
+  const tabs = isAdvisor
+    ? [
+        { id: 'settings', label: 'معلومات المؤسسة', icon: Building2, stepNum: 1 },
+        { id: 'halls', label: 'إعداد قاعات الامتحان', icon: DoorOpen, stepNum: 2 },
+        { id: 'preferences', label: 'الإعدادات', icon: SettingsIcon, stepNum: null },
+      ]
+    : [
+        { id: 'settings', label: 'معلومات المؤسسة', icon: Building2, stepNum: 1 },
+        { id: 'exams', label: 'جداول الاختبارات', icon: Calendar, stepNum: 2 },
+        { id: 'halls', label: 'إعداد قاعات الامتحان', icon: DoorOpen, stepNum: 3 },
+        { id: 'teachers', label: 'الأقسام والتفويج والقاعات', icon: Layers, stepNum: 4 },
+        { id: 'dashboard', label: 'ضبط جداول حراسة الأساتذة', icon: LayoutDashboard, stepNum: 5 },
+        { id: 'preferences', label: 'الإعدادات', icon: SettingsIcon, stepNum: null },
+      ];
+
+  const isTabCompleted = (tabId: string): boolean => {
+    if (tabId === 'settings') return workflowProgress.infoDone;
+    if (tabId === 'exams') return workflowProgress.examsDone;
+    if (tabId === 'halls') return isAdvisor ? false : workflowProgress.hallsDone;
+    if (tabId === 'teachers') return workflowProgress.classesDone;
+    return false;
+  };
+
+  const isTabUnlocked = (tabId: string): boolean => {
+    if (tabId === 'settings' || tabId === 'preferences') return true;
+    if (isAdvisor) {
+      if (tabId === 'halls') return workflowProgress.infoDone;
+      return false;
+    }
+    if (tabId === 'exams') return workflowProgress.infoDone;
+    if (tabId === 'halls') return workflowProgress.examsDone;
+    if (tabId === 'teachers') return workflowProgress.hallsDone;
+    if (tabId === 'dashboard') return workflowProgress.classesDone;
+    return true;
+  };
+
+  const getTabLockMessage = (tabId: string): string => {
+    if (isAdvisor && tabId === 'halls' && !workflowProgress.infoDone) {
+      return 'يرجى إكمال خطوة «معلومات المؤسسة» وحفظها أولاً قبل الانتقال إلى إعداد القاعات';
+    }
+    if (!workflowProgress.infoDone && (tabId === 'exams' || tabId === 'halls' || tabId === 'teachers' || tabId === 'dashboard')) {
+      return 'يرجى إكمال خطوة «معلومات المؤسسة» وحفظها أولاً قبل الانتقال إلى الخانة الموالية';
+    }
+    if (!workflowProgress.examsDone && (tabId === 'halls' || tabId === 'teachers' || tabId === 'dashboard')) {
+      return 'يرجى إدراج جدول الاختبارات في خانة «جداول الاختبارات» أولاً قبل الانتقال';
+    }
+    if (!workflowProgress.hallsDone && (tabId === 'teachers' || tabId === 'dashboard')) {
+      return 'يرجى إضافة قاعات الامتحان في خانة «إعداد قاعات الامتحان» أولاً قبل الانتقال';
+    }
+    if (!workflowProgress.classesDone && tabId === 'dashboard') {
+      return 'يرجى تخصيص الأقسام والقاعات وحفظها في خانة «الأقسام والتفويج والقاعات» أولاً';
+    }
+    return 'يرجى إكمال الخطوة الحالية أولاً';
+  };
+
+  const handleSelectTab = (tabId: string) => {
+    if (!isTabUnlocked(tabId)) {
+      toast.error(getTabLockMessage(tabId), { id: 'step-lock-toast' });
+      return;
+    }
+    setActiveTab(tabId);
+  };
+
+  // Bounce back if user switches role or deletes prerequisite data leaving current tab locked/hidden
+  useEffect(() => {
+    if (!workspaceReady || !workflowLoaded) return;
+    if (isAdvisor && activeTab !== 'settings' && activeTab !== 'halls' && activeTab !== 'preferences') {
+      setActiveTab(workflowProgress.infoDone ? 'halls' : 'settings');
+      return;
+    }
+    if (!isTabUnlocked(activeTab)) {
+      if (isAdvisor) {
+        setActiveTab('settings');
+      } else if (!workflowProgress.infoDone) setActiveTab('settings');
+      else if (!workflowProgress.examsDone) setActiveTab('exams');
+      else if (!workflowProgress.hallsDone) setActiveTab('halls');
+      else if (!workflowProgress.classesDone) setActiveTab('teachers');
+    }
+  }, [workspaceReady, workflowLoaded, activeTab, workflowProgress, isAdvisor]);
 
   if (!workspaceReady) {
     return (
@@ -211,6 +338,144 @@ export default function App() {
           <span className="text-2xl font-black text-sky-400">H</span>
         </div>
         <p className="text-sm font-bold text-slate-300">جاري تهيئة بيئة العمل والتحقق من البيانات المحفوظة...</p>
+      </div>
+    );
+  }
+
+  if (!entryRoleChosen) {
+    return (
+      <div className="min-h-screen bg-[#0B132B] flex flex-col items-center justify-between p-4 sm:p-8 text-slate-100 font-sans" dir={dir}>
+        <div className="print:hidden">
+          <Toaster position="top-center" />
+        </div>
+
+        <div className="flex flex-col items-center justify-center bg-[#0099FF]/15 border border-sky-500/40 px-6 py-2 rounded-2xl text-center">
+          <span className="text-[11px] font-bold text-sky-300">الجمهورية الجزائرية الديمقراطية الشعبية</span>
+          <span className="text-xs font-black text-white mt-0.5">وزارة التربية الوطنية</span>
+        </div>
+
+        <div className="w-full max-w-4xl my-auto py-8 space-y-8">
+          <div className="text-center space-y-3">
+            <div className="w-16 h-16 rounded-2xl bg-[#0099FF] text-white flex items-center justify-center font-black text-3xl mx-auto shadow-xl shadow-sky-500/30 ring-4 ring-sky-500/20">
+              H
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-black text-white">Hirasa Pro — نظام إدارة الاختبارات</h1>
+            <p className="text-sm text-slate-300 font-bold">
+              اختر صفة الدخول إلى التطبيق لإظهار الواجهة والصلاحيات المناسبة لمهامك
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Advisor Entry Card */}
+            <button
+              type="button"
+              onClick={() => handleEnterAsRole('advisor')}
+              className={`group text-right bg-[#121E36] hover:bg-[#172644] border rounded-3xl p-6 flex flex-col justify-between gap-5 transition-all cursor-pointer shadow-xl ${
+                systemRole === 'advisor' ? 'border-teal-400 ring-2 ring-teal-500/30' : 'border-slate-800 hover:border-teal-400/60'
+              }`}
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="w-12 h-12 rounded-2xl bg-teal-500/15 border border-teal-500/30 text-teal-300 flex items-center justify-center">
+                    <ClipboardList size={24} />
+                  </div>
+                  <span className="text-[11px] font-black px-2.5 py-1 rounded-lg bg-teal-500/15 text-teal-300 border border-teal-500/30">
+                    مهام الاستشارة
+                  </span>
+                </div>
+                <div>
+                  <h2 className="text-lg font-black text-white group-hover:text-teal-300 transition-colors">مستشار التربية</h2>
+                  <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                    مخصص لإعداد القاعات، رفع قوائم التلاميذ، التفويج ودمج الشعب، وطباعة قوائم المناداة والتعليق بالتتابع.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3 pt-3 border-t border-slate-800/80">
+                <div className="text-[11px] text-teal-200/90 font-bold">
+                  الواجهة المتاحة: معلومات المؤسسة ← إعداد القاعات ← الإعدادات
+                </div>
+                <div className="w-full py-2.5 px-4 rounded-xl bg-teal-600 group-hover:bg-teal-500 text-white text-xs font-black text-center transition-colors">
+                  الدخول بصفتك مستشار التربية
+                </div>
+              </div>
+            </button>
+
+            {/* Principal Entry Card */}
+            <button
+              type="button"
+              onClick={() => handleEnterAsRole('principal')}
+              className={`group text-right bg-[#121E36] hover:bg-[#172644] border rounded-3xl p-6 flex flex-col justify-between gap-5 transition-all cursor-pointer shadow-xl ${
+                systemRole === 'principal' ? 'border-[#0099FF] ring-2 ring-sky-500/30' : 'border-slate-800 hover:border-sky-400/60'
+              }`}
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="w-12 h-12 rounded-2xl bg-[#0099FF]/20 border border-sky-500/40 text-sky-300 flex items-center justify-center">
+                    <ShieldCheck size={24} />
+                  </div>
+                  <span className="text-[11px] font-black px-2.5 py-1 rounded-lg bg-[#0099FF]/20 text-sky-300 border border-sky-500/30">
+                    صلاحيات كاملة
+                  </span>
+                </div>
+                <div>
+                  <h2 className="text-lg font-black text-white group-hover:text-sky-300 transition-colors">الناظر</h2>
+                  <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                    تصفح كامل خانات التطبيق خطوة بخطوة: معلومات المؤسسة، جداول الاختبارات، القاعات، الأقسام، وجداول حراسة الأساتذة.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3 pt-3 border-t border-slate-800/80">
+                <div className="text-[11px] text-sky-200/90 font-bold">
+                  الواجهة المتاحة: جميع خانات التطبيق بنظام التتابع
+                </div>
+                <div className="w-full py-2.5 px-4 rounded-xl bg-[#0099FF] group-hover:bg-sky-500 text-white text-xs font-black text-center transition-colors">
+                  الدخول بصفتك الناظر
+                </div>
+              </div>
+            </button>
+
+            {/* Director Entry Card */}
+            <button
+              type="button"
+              onClick={() => handleEnterAsRole('manager')}
+              className={`group text-right bg-[#121E36] hover:bg-[#172644] border rounded-3xl p-6 flex flex-col justify-between gap-5 transition-all cursor-pointer shadow-xl ${
+                systemRole === 'manager' ? 'border-purple-400 ring-2 ring-purple-500/30' : 'border-slate-800 hover:border-purple-400/60'
+              }`}
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="w-12 h-12 rounded-2xl bg-purple-500/15 border border-purple-500/30 text-purple-300 flex items-center justify-center">
+                    <UserCheck size={24} />
+                  </div>
+                  <span className="text-[11px] font-black px-2.5 py-1 rounded-lg bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                    صلاحيات كاملة
+                  </span>
+                </div>
+                <div>
+                  <h2 className="text-lg font-black text-white group-hover:text-purple-300 transition-colors">المدير</h2>
+                  <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                    متابعة وإدارة كافة مراحل الاختبارات والحراسة في المؤسسة مع كامل خانات التطبيق بالتتابع.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3 pt-3 border-t border-slate-800/80">
+                <div className="text-[11px] text-purple-200/90 font-bold">
+                  الواجهة المتاحة: جميع خانات التطبيق بنظام التتابع
+                </div>
+                <div className="w-full py-2.5 px-4 rounded-xl bg-purple-600 group-hover:bg-purple-500 text-white text-xs font-black text-center transition-colors">
+                  الدخول بصفتك المدير
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <footer className="text-center text-xs text-slate-400 font-mono">
+          created by <span data-no-translate="true" className="text-cyan-400 font-bold">prof belhia yacine</span>
+        </footer>
       </div>
     );
   }
@@ -256,18 +521,31 @@ export default function App() {
               <nav className="flex-1 px-4 py-5 space-y-1.5 overflow-y-auto">
                 {tabs.map((tab) => {
                   const isActive = activeTab === tab.id;
+                  const unlocked = isTabUnlocked(tab.id);
+                  const completed = isTabCompleted(tab.id);
                   return (
                     <button
                       key={tab.id}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all text-right cursor-pointer ${
+                      onClick={() => handleSelectTab(tab.id)}
+                      className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-xl transition-all text-right ${
                         isActive
-                          ? 'bg-[#0099FF] text-white font-black'
-                          : 'text-slate-400 hover:bg-[#121E36] hover:text-white font-bold'
+                          ? 'bg-[#0099FF] text-white font-black cursor-pointer'
+                          : !unlocked
+                          ? 'text-slate-600 bg-[#0D162A]/40 opacity-60 cursor-not-allowed font-bold'
+                          : 'text-slate-300 hover:bg-[#121E36] hover:text-white font-bold cursor-pointer'
                       }`}
                     >
-                      <tab.icon className="w-5 h-5 shrink-0" />
-                      <span className="text-xs truncate">{tab.label}</span>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <tab.icon className="w-5 h-5 shrink-0" />
+                        <span className="text-xs truncate">
+                          {tab.stepNum ? `${tab.stepNum}. ` : ''}{tab.label}
+                        </span>
+                      </div>
+                      {!unlocked ? (
+                        <Lock size={13} className="shrink-0 text-slate-500" />
+                      ) : completed && !isActive ? (
+                        <CheckCircle2 size={14} className="shrink-0 text-emerald-400" />
+                      ) : null}
                     </button>
                   );
                 })}
@@ -290,33 +568,62 @@ export default function App() {
 
         {/* Navigation Tabs */}
         <nav className="flex-1 px-4 py-6 overflow-y-auto space-y-1.5 custom-scrollbar">
-          <div className="text-[10px] font-bold text-slate-500 px-3 mb-2">القائمة الرئيسية</div>
+          <div className="text-[10px] font-bold text-slate-500 px-3 mb-2">مراحل العمل (خطوة بخطوة)</div>
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
+            const unlocked = isTabUnlocked(tab.id);
+            const completed = isTabCompleted(tab.id);
+            const isPrefs = tab.id === 'preferences';
             return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`w-full flex items-center gap-3.5 px-4 py-3 rounded-2xl transition-all duration-200 group text-right cursor-pointer ${
-                  isActive
-                    ? 'bg-[#0099FF] text-white font-black shadow-lg shadow-sky-500/20'
-                    : 'text-slate-400 hover:bg-[#121E36] hover:text-white font-bold'
-                }`}
-              >
-                <tab.icon className={`w-5 h-5 shrink-0 transition-colors ${isActive ? 'text-white' : 'text-slate-400 group-hover:text-cyan-400'}`} />
-                <span className="text-xs truncate">{tab.label}</span>
-              </button>
+              <Fragment key={tab.id}>
+                {isPrefs && (
+                  <div className="pt-3 mt-3 border-t border-slate-800/80 text-[10px] font-bold text-slate-500 px-3 mb-1">
+                    إعدادات عامة (متاحة دائماً)
+                  </div>
+                )}
+                <button
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-2xl transition-all duration-200 group text-right ${
+                    isActive
+                      ? 'bg-[#0099FF] text-white font-black shadow-lg shadow-sky-500/20 cursor-pointer'
+                      : !unlocked
+                      ? 'text-slate-600 bg-[#0D162A]/40 opacity-60 cursor-not-allowed font-bold'
+                      : 'text-slate-300 hover:bg-[#121E36] hover:text-white font-bold cursor-pointer'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <tab.icon className={`w-5 h-5 shrink-0 transition-colors ${isActive ? 'text-white' : !unlocked ? 'text-slate-600' : 'text-slate-400 group-hover:text-cyan-400'}`} />
+                    <span className="text-xs truncate">
+                      {tab.stepNum ? `${tab.stepNum}. ` : ''}{tab.label}
+                    </span>
+                  </div>
+                  {!unlocked ? (
+                    <Lock size={13} className="shrink-0 text-slate-500" />
+                  ) : completed && !isActive ? (
+                    <CheckCircle2 size={15} className="shrink-0 text-emerald-400" />
+                  ) : null}
+                </button>
+              </Fragment>
             );
           })}
         </nav>
 
         {/* User Role Card Footer */}
         <div className="p-4 border-t border-slate-800/80 space-y-3">
-          <div className="bg-[#121E36] border border-slate-800 p-3 rounded-2xl flex items-center justify-center">
-            <span className="text-xs font-black text-slate-300 px-3 py-1 rounded-xl bg-[#182643] border border-slate-700">
+          <button
+            type="button"
+            onClick={() => setEntryRoleChosen(false)}
+            title="تغيير صفة الدخول"
+            className="w-full bg-[#121E36] hover:bg-[#182643] border border-slate-800 p-3 rounded-2xl flex items-center justify-between gap-2 cursor-pointer transition-colors"
+          >
+            <span className="text-xs font-black text-slate-200 px-2.5 py-1 rounded-xl bg-[#182643] border border-slate-700">
               {ROLE_DISPLAY[systemRole].bottomLabel}
             </span>
-          </div>
+            <span className="text-[11px] font-bold text-cyan-400 flex items-center gap-1">
+              <ArrowLeftRight size={13} />
+              <span>تبديل</span>
+            </span>
+          </button>
 
           <div className="text-center text-[11px] text-slate-400 font-mono tracking-wider">
             created by <span data-no-translate="true" className="text-cyan-400 font-bold">prof belhia yacine</span>
@@ -425,12 +732,18 @@ export default function App() {
               ))}
             </div>
 
-            <div className="hidden sm:flex items-center gap-2 bg-[#121E36] px-3 py-1.5 rounded-xl border border-slate-800">
+            <button
+              type="button"
+              onClick={() => setEntryRoleChosen(false)}
+              title="تغيير صفة الدخول (مستشار التربية / الناظر / المدير)"
+              className="flex items-center gap-2 bg-[#121E36] hover:bg-[#182643] px-3 py-1.5 rounded-xl border border-slate-800 hover:border-cyan-500/40 transition-colors cursor-pointer"
+            >
               <div className="w-6 h-6 rounded-lg bg-[#0099FF] text-white flex items-center justify-center font-bold text-xs">
                 {ROLE_DISPLAY[systemRole].initial}
               </div>
-              <span className="text-xs font-bold text-slate-300">{ROLE_DISPLAY[systemRole].topLabel}</span>
-            </div>
+              <span className="text-xs font-bold text-slate-200 hidden sm:inline">{ROLE_DISPLAY[systemRole].topLabel}</span>
+              <ArrowLeftRight size={13} className="text-cyan-400" />
+            </button>
           </div>
 
         </header>
@@ -453,11 +766,44 @@ export default function App() {
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.15 }}
             >
-              {activeTab === 'settings' && <SettingsPage />}
-              {activeTab === 'exams' && <ExamsPage />}
-              {activeTab === 'halls' && <HallsPage />}
-              {activeTab === 'dashboard' && <AllocationPage />}
-              {activeTab === 'teachers' && <ClassesAndCohortsPage onGoToProctoring={() => setActiveTab('dashboard')} />}
+              {activeTab === 'settings' && (
+                <SettingsPage
+                  externalRole={systemRole}
+                  onComplete={() => {
+                    setWorkflowProgress(prev => ({ ...prev, infoDone: true }));
+                    setActiveTab(isAdvisor ? 'halls' : 'exams');
+                  }}
+                />
+              )}
+              {!isAdvisor && activeTab === 'exams' && (
+                <ExamsPage
+                  onGoNext={() => {
+                    setWorkflowProgress(prev => ({ ...prev, infoDone: true, examsDone: true }));
+                    setActiveTab('halls');
+                  }}
+                />
+              )}
+              {activeTab === 'halls' && (
+                <HallsPage
+                  onGoNext={
+                    isAdvisor
+                      ? undefined
+                      : () => {
+                          setWorkflowProgress(prev => ({ ...prev, infoDone: true, examsDone: true, hallsDone: true }));
+                          setActiveTab('teachers');
+                        }
+                  }
+                />
+              )}
+              {!isAdvisor && activeTab === 'teachers' && (
+                <ClassesAndCohortsPage
+                  onGoToProctoring={() => {
+                    setWorkflowProgress(prev => ({ ...prev, infoDone: true, examsDone: true, hallsDone: true, classesDone: true }));
+                    setActiveTab('dashboard');
+                  }}
+                />
+              )}
+              {!isAdvisor && activeTab === 'dashboard' && <AllocationPage />}
               {activeTab === 'preferences' && <PreferencesPage />}
             </motion.div>
           </AnimatePresence>
@@ -470,20 +816,33 @@ export default function App() {
 
         {/* Bottom Navigation for Mobile */}
         <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-[#091021]/95 border-t border-slate-800 px-1 pt-2 pb-6 backdrop-blur-lg flex justify-around z-50 print:hidden">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex flex-col items-center gap-1 px-2 py-1 transition-all relative ${
-                activeTab === tab.id ? 'text-cyan-400' : 'text-slate-400'
-              }`}
-            >
-              <tab.icon className={`w-5 h-5 ${activeTab === tab.id ? 'scale-110' : ''} transition-transform`} />
-              <span className={`text-[9px] font-bold ${activeTab === tab.id ? 'opacity-100' : 'opacity-70'}`}>
-                {t(tab.label).split(' ')[0]}
-              </span>
-            </button>
-          ))}
+          {tabs.map((tab) => {
+            const unlocked = isTabUnlocked(tab.id);
+            const completed = isTabCompleted(tab.id);
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => handleSelectTab(tab.id)}
+                className={`flex flex-col items-center gap-1 px-2 py-1 transition-all relative ${
+                  isActive ? 'text-cyan-400' : !unlocked ? 'text-slate-600 opacity-60' : 'text-slate-400'
+                }`}
+              >
+                <div className="relative">
+                  <tab.icon className={`w-5 h-5 ${isActive ? 'scale-110' : ''} transition-transform`} />
+                  {!unlocked && (
+                    <Lock className="w-2.5 h-2.5 text-slate-400 absolute -top-1 -left-1.5" />
+                  )}
+                  {unlocked && completed && !isActive && (
+                    <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400 absolute -top-1 -left-1.5" />
+                  )}
+                </div>
+                <span className={`text-[9px] font-bold ${isActive ? 'opacity-100' : 'opacity-70'}`}>
+                  {t(tab.label).split(' ')[0]}
+                </span>
+              </button>
+            );
+          })}
         </nav>
 
       </main>

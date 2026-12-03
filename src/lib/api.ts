@@ -16,6 +16,13 @@ const SAVED_SNAPSHOT_KEY = 'hirasa_saved_snapshot_v1';
 const PENDING_SYNC_KEY = 'hirasa_pending_server_sync';
 const DIRTY_KEY = 'hirasa_workspace_dirty';
 export const WORKSPACE_STATUS_EVENT = 'hirasa:workspace-status';
+export const DATA_CHANGED_EVENT = 'hirasa:data-changed';
+
+const emitDataChanged = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
+  }
+};
 
 export interface SavedWorkspaceSnapshot {
   savedAt: string;
@@ -515,6 +522,7 @@ export const api = {
           const newTeachers = (data.teachers || []).map((t: any, idx: number) => ({
             ...t,
             id: String(t.id || `t_${Date.now()}_${idx}`),
+            specialty: t.specialty && String(t.specialty).trim() !== '' && String(t.specialty).trim() !== 'عام' ? String(t.specialty).trim() : '',
             isExempt: Boolean(t.isExempt),
             exemptReason: String(t.exemptReason || '')
           }));
@@ -632,6 +640,7 @@ export const api = {
 
     if (!isAuthRoute && !isWorkspaceRoute) {
       markWorkspaceDirty();
+      emitDataChanged();
     }
     return res;
   },
@@ -657,6 +666,7 @@ export const api = {
     );
 
     markWorkspaceDirty();
+    emitDataChanged();
     return res;
   },
 
@@ -714,6 +724,7 @@ export const api = {
     );
 
     markWorkspaceDirty();
+    emitDataChanged();
     return res;
   }
 };

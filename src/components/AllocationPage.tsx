@@ -13,8 +13,7 @@ import {
   doesHallMatchSession,
   doesHallMatchGenerationLevels,
   resolveHallExamsForSlot,
-  formatHallSubjectsLabel,
-  isBelhiaYacine
+  formatHallSubjectsLabel
 } from '../lib/allocation';
 import {
   SETTINGS_CHANGE_EVENT,
@@ -65,8 +64,10 @@ const normalizeTeacherList = (list: any[]): Teacher[] =>
         exceptions = [];
       }
     }
+    const rawSpec = String(t.specialty || '').trim();
     return {
       ...t,
+      specialty: rawSpec === 'عام' ? '' : rawSpec,
       availabilityExceptions: exceptions,
       totalHours: Number(t.totalHours) || 0,
       seniority: Number(t.seniority) || 0,
@@ -191,6 +192,8 @@ export default function AllocationPage() {
   const [customExamTitle, setCustomExamTitle] = useState('');
   const [printOnlyAssigned, setPrintOnlyAssigned] = useState(true);
   const [selectedExamForSign, setSelectedExamForSign] = useState<string>('');
+  const [masterOrientation, setMasterOrientation] = useState<'landscape' | 'portrait'>('landscape');
+  const [masterFitOnePage, setMasterFitOnePage] = useState(true);
 
   // Teacher Preview List Modal State & Dedicated Teachers Section inside AllocationPage
   const [showTeacherListModal, setShowTeacherListModal] = useState(false);
@@ -365,8 +368,8 @@ export default function AllocationPage() {
     e.preventDefault();
     const trimmedName = teacherFormName.trim();
     const trimmedSpec = teacherFormSpecialty.trim();
-    if (!trimmedName || !trimmedSpec) {
-      toast.error('يرجى إدخال الاسم الكامل والتخصص');
+    if (!trimmedName) {
+      toast.error('يرجى إدخال الاسم الكامل للأستاذ');
       return;
     }
 
@@ -565,7 +568,7 @@ export default function AllocationPage() {
           return {
             id: customId,
             name: fullName,
-            specialty: row.specialty && String(row.specialty).trim() !== '' ? String(row.specialty).trim() : 'عام',
+            specialty: row.specialty && String(row.specialty).trim() !== '' && String(row.specialty).trim() !== 'عام' ? String(row.specialty).trim() : '',
             seniority: Number(row.seniority) || 0,
             email: "",
             totalHours: 0,
@@ -946,7 +949,7 @@ export default function AllocationPage() {
       return {
         'الرقم': index + 1,
         'الأستاذ': teacher?.name || 'محذوف',
-        'التخصص': teacher?.specialty || 'غير محدد',
+        'التخصص': teacher?.specialty || '',
         'المادة المكلف بحراستها': hallDisplay.subjectsLabel || exam?.subject || 'محذوفة',
         'الأفواج المرتبطة': hallDisplay.cohortsLabel || '-',
         'المستوى': levelLabel,
@@ -1574,7 +1577,7 @@ export default function AllocationPage() {
     } else if (docType === 'halls') {
       html = generateHallTimetableHtml(activeHallsForSession, resolvedActiveExams, assignments, teachers, settings);
     } else if (docType === 'master') {
-      html = generateMasterGridHtml(teachers, resolvedActiveExams, assignments, halls, settings);
+      html = generateMasterGridHtml(teachers, resolvedActiveExams, assignments, halls, settings, masterOrientation, masterFitOnePage);
     } else if (docType === 'daily_sign') {
       const exam = exams.find(e => String(e.id) === String(selectedExamForSign)) || activeExams[0];
       if (!exam) {
@@ -2144,8 +2147,7 @@ export default function AllocationPage() {
                   list="allocation-subjects"
                   value={teacherFormSpecialty}
                   onChange={(e) => setTeacherFormSpecialty(e.target.value)}
-                  placeholder="اختر أو اكتب المادة..."
-                  required
+                  placeholder="اختياري — اختر أو اكتب المادة..."
                   className="w-full p-2.5 bg-[#182643] border border-slate-700 rounded-xl text-white outline-none focus:border-cyan-400 text-xs font-bold"
                 />
                 <datalist id="allocation-subjects">
@@ -2419,11 +2421,6 @@ export default function AllocationPage() {
                             <td className="p-3 font-mono text-cyan-400 font-bold">{t.id || '-'}</td>
                             <td className="p-3 font-black text-white">
                               <span className={t.isExempt ? 'line-through text-slate-400' : ''}>{t.name}</span>
-                              {isBelhiaYacine(t.name) && (
-                                <span className="mr-2 text-[10px] bg-teal-500/20 text-teal-300 border border-teal-500/40 px-2 py-0.5 rounded-full font-bold">
-                                  راحة: الأحد أو الخميس
-                                </span>
-                              )}
                               {isDemo && (
                                 <span className="mr-2 text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-full font-bold">
                                   بيانات تجريبية
@@ -2431,9 +2428,11 @@ export default function AllocationPage() {
                               )}
                             </td>
                             <td className="p-3">
-                              <span className="bg-[#0099FF]/15 text-cyan-300 border border-cyan-500/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
-                                {t.specialty}
-                              </span>
+                              {t.specialty ? (
+                                <span className="bg-[#0099FF]/15 text-cyan-300 border border-cyan-500/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
+                                  {t.specialty}
+                                </span>
+                              ) : null}
                             </td>
                             <td className="p-3 text-center font-mono font-bold text-slate-300">{t.seniority || 0}</td>
                             <td className="p-3">
@@ -3086,6 +3085,35 @@ export default function AllocationPage() {
                   </select>
                 </div>
               )}
+
+              {docType === 'master' && (
+                <div className="bg-[#182643] border border-slate-700 p-3.5 rounded-2xl space-y-3">
+                  <span className="text-xs font-bold text-cyan-300 block">خيارات طباعة الجدول العام الملون:</span>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200">
+                      <span className="text-slate-400">اتجاه الورقة:</span>
+                      <select
+                        value={masterOrientation}
+                        onChange={(e) => setMasterOrientation(e.target.value as 'landscape' | 'portrait')}
+                        className="bg-[#091021] border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-bold text-white outline-none"
+                      >
+                        <option value="landscape">أفقي (Landscape — يوصى به للجداول العريضة)</option>
+                        <option value="portrait">عمودي (Portrait)</option>
+                      </select>
+                    </label>
+
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-300">
+                      <input 
+                        type="checkbox"
+                        checked={masterFitOnePage}
+                        onChange={(e) => setMasterFitOnePage(e.target.checked)}
+                        className="w-4 h-4 text-sky-500 rounded border-slate-600 focus:ring-sky-500"
+                      />
+                      <span>احتواء وتصغير الجدول ليتطابق مع صفحة واحدة تلقائياً (Fit to Page)</span>
+                    </label>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Sticky Modal Footer */}
@@ -3145,10 +3173,12 @@ export default function AllocationPage() {
                   <span className="text-slate-400 font-bold">الأستاذ المكلف حالياً:</span>
                   <span className="text-sm font-black text-white">{cellTarget.teacher.name}</span>
                 </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-400 font-bold">التخصص:</span>
-                  <span className="text-cyan-300 font-bold">{cellTarget.teacher.specialty}</span>
-                </div>
+                {cellTarget.teacher.specialty && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-400 font-bold">التخصص:</span>
+                    <span className="text-cyan-300 font-bold">{cellTarget.teacher.specialty}</span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center pt-2 border-t border-slate-700/60">
                   <span className="text-slate-400 font-bold">المهمة المسندة:</span>
                   <span className={`px-2.5 py-1 rounded-xl font-black ${
@@ -3228,7 +3258,7 @@ export default function AllocationPage() {
                         <div>
                           <div className="font-bold text-white group-hover:text-cyan-300">{candidate.name}</div>
                           <div className="text-[11px] text-slate-400">
-                            تخصص: {candidate.specialty}
+                            {candidate.specialty ? `تخصص: ${candidate.specialty}` : ''}
                             {isSameSub && <span className="text-amber-400 mr-1.5">(نفس مادة الاختبار)</span>}
                             {hasSameDay && <span className="text-rose-400 mr-1.5">(لديه حراسة بنفس اليوم)</span>}
                           </div>
@@ -3328,7 +3358,9 @@ export default function AllocationPage() {
                 {assignEmptyTarget.teacher ? (
                   <div className="bg-[#182643] p-3 rounded-xl border border-slate-700 font-bold text-white flex justify-between items-center">
                     <span>{assignEmptyTarget.teacher.name}</span>
-                    <span className="text-cyan-400 text-xs">({assignEmptyTarget.teacher.specialty})</span>
+                    {assignEmptyTarget.teacher.specialty && (
+                      <span className="text-cyan-400 text-xs">({assignEmptyTarget.teacher.specialty})</span>
+                    )}
                   </div>
                 ) : (
                   <select
@@ -3355,7 +3387,7 @@ export default function AllocationPage() {
                       const notes = [sameSub ? 'نفس المادة' : '', sameDay ? 'نفس اليوم' : ''].filter(Boolean).join(' • ');
                       return (
                         <option key={t.id} value={t.id}>
-                          {t.name} ({t.specialty}){notes ? ` — [${notes}]` : ''}
+                          {t.name}{t.specialty ? ` (${t.specialty})` : ''}{notes ? ` — [${notes}]` : ''}
                         </option>
                       );
                     })}
@@ -3515,9 +3547,11 @@ export default function AllocationPage() {
                       <div>
                         <div className="flex items-center gap-2">
                           <h4 className="text-base lg:text-lg font-bold text-white">{teacher.name}</h4>
-                          <span className="text-xs px-2.5 py-0.5 rounded-xl bg-[#182643] text-slate-300 font-medium border border-slate-700">
-                            {teacher.specialty}
-                          </span>
+                          {teacher.specialty && (
+                            <span className="text-xs px-2.5 py-0.5 rounded-xl bg-[#182643] text-slate-300 font-medium border border-slate-700">
+                              {teacher.specialty}
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5">
                           {teacher.isExempt
@@ -3544,11 +3578,6 @@ export default function AllocationPage() {
                         </>
                       ) : (
                         <>
-                          {isBelhiaYacine(teacher.name) && (
-                            <span className="text-xs px-3.5 py-1 rounded-full font-bold bg-teal-500/20 text-teal-300 border border-teal-500/40">
-                              راحة: الأحد أو الخميس
-                            </span>
-                          )}
                           <span className={`text-xs px-3.5 py-1 rounded-full font-bold ${
                             assignedSubjectsActive.length > 0 
                               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' 
@@ -3976,7 +4005,7 @@ export default function AllocationPage() {
                     >
                       <td className="p-3 text-center font-bold text-slate-500">{idx + 1}</td>
                       <td className="p-3 font-bold text-white">{teacher?.name || 'محذوف'}</td>
-                      <td className="p-3 text-slate-400">{teacher?.specialty || 'غير محدد'}</td>
+                      <td className="p-3 text-slate-400">{teacher?.specialty || ''}</td>
                       <td className="p-3 font-bold text-cyan-400">
                         <div>{hallDisplay.subjectsLabel || exam?.subject || 'محذوف'}</div>
                       </td>
@@ -4332,9 +4361,11 @@ export default function AllocationPage() {
                                 )}
                               </td>
                               <td className="p-3">
-                                <span className="bg-[#0099FF]/20 text-cyan-300 border border-cyan-500/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
-                                  {t.specialty}
-                                </span>
+                                {t.specialty ? (
+                                  <span className="bg-[#0099FF]/20 text-cyan-300 border border-cyan-500/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
+                                    {t.specialty}
+                                  </span>
+                                ) : null}
                               </td>
                               <td className="p-3 text-center font-mono font-bold text-slate-300">{t.seniority || 0}</td>
                               <td className="p-3 text-center font-mono font-black text-emerald-400">

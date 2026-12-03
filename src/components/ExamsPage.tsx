@@ -24,7 +24,7 @@ import {
   Calendar as CalendarIcon, Clock, Trash2, Edit2, Plus, Users, 
   BookOpen, Upload, Download, Printer, CheckCircle, RefreshCw, 
   GraduationCap, Layers, Sparkles, X, Check, Save, FileSpreadsheet, Eye,
-  CheckCircle2, AlertCircle, FileText
+  CheckCircle2, AlertCircle, FileText, ArrowLeft
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'motion/react';
@@ -54,7 +54,7 @@ export const formatLocalDate = (d: Date): string => {
   return `${y}-${m}-${day}`;
 };
 
-export default function ExamsPage() {
+export default function ExamsPage({ onGoNext }: { onGoNext?: () => void }) {
   const [exams, setExams] = useState<Exam[]>([]);
   const [loading, setLoading] = useState(true);
   
@@ -2355,6 +2355,37 @@ export default function ExamsPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {onGoNext && (
+        <div className="bg-[#0D162A] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 print:hidden">
+          <div className="text-xs font-bold text-slate-300">
+            {exams.length > 0 ? (
+              <span className="text-emerald-300">
+                ✓ تم إدراج {exams.length} اختبار — يمكنك الانتقال للخطوة التالية (إعداد قاعات الامتحان).
+              </span>
+            ) : (
+              <span className="text-amber-300">
+                يرجى إدراج جدول الاختبارات (يدوياً أو بالتوليد الرسمي أو الاستيراد) قبل الانتقال إلى إعداد القاعات.
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (exams.length === 0) {
+                toast.error('يرجى إدراج جدول الاختبارات أولاً قبل الانتقال للخطوة التالية');
+                return;
+              }
+              onGoNext();
+            }}
+            disabled={exams.length === 0}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-black text-xs shadow-lg transition-all cursor-pointer disabled:cursor-not-allowed shrink-0"
+          >
+            <span>التالي: إعداد قاعات الامتحان</span>
+            <ArrowLeft size={15} />
+          </button>
         </div>
       )}
 

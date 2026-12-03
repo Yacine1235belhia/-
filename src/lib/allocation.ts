@@ -39,7 +39,10 @@ export function normalizeArabic(text: string): string {
 export function isBelhiaYacine(name?: string): boolean {
   if (!name) return false;
   const n = normalizeArabic(name);
-  return (n.includes('بلحيه') || n.includes('بلحية')) && n.includes('ياسين');
+  const rawLower = String(name).toLowerCase();
+  const isAr = (n.includes('بلحيه') || n.includes('بلحية')) && n.includes('ياسين');
+  const isEn = rawLower.includes('belhia') && (rawLower.includes('yacine') || rawLower.includes('yassine'));
+  return isAr || isEn;
 }
 
 const stripAlPrefix = (str: string): string =>
@@ -693,11 +696,15 @@ export function generateAssignments(
 
   // Special constraint: Teacher Belhia Yacine gets Sunday or Thursday off
   const belhiaTeacher = activeTeachers.find(t => isBelhiaYacine(t.name));
+  const belhiaId = belhiaTeacher ? String(belhiaTeacher.id!) : null;
   let belhiaDesignatedRestDate: string | null = null;
   if (belhiaTeacher && allDates.length > 0) {
-    const sunDate = allDates.find(d => getArabicDayName(d) === 'الأحد');
-    const thurDate = allDates.find(d => getArabicDayName(d) === 'الخميس');
-    belhiaDesignatedRestDate = thurDate || sunDate || null;
+    const sunDates = allDates.filter(d => getArabicDayName(d) === 'الأحد');
+    const thurDates = allDates.filter(d => getArabicDayName(d) === 'الخميس');
+    const alreadyMarked = [...thurDates, ...sunDates].find(
+      d => isTeacherAbsentForSlot(belhiaTeacher, d, 'morning') || isTeacherAbsentForSlot(belhiaTeacher, d, 'afternoon')
+    );
+    belhiaDesignatedRestDate = alreadyMarked || thurDates[0] || sunDates[0] || null;
   }
 
   // Shuffle teacher order once for fair tie-breaking, then assign rotating rest days
@@ -893,34 +900,41 @@ export function generateAssignments(
   // unless closing a true duty-count imbalance (cD - cR >= 2)! Pure hour adjustments ONLY run at tier <= 2.
   const maxPasses = Math.max(4000, dutyPositions.length * 8);
   const teacherIds = shuffledTeachers.map(t => String(t.id!));
+  const getEffCount = (tId: string): number =>
+    (teacherCount.get(tId) || 0) + (belhiaId && tId === belhiaId ? 1 : 0);
 
   for (let pass = 0; pass < maxPasses; pass++) {
     let minCount = Infinity;
     let maxCount = -1;
+    let minEff = Infinity;
+    let maxEff = -1;
     let minHours = Infinity;
     let maxHours = -1;
 
     for (const tId of teacherIds) {
       const c = teacherCount.get(tId) || 0;
+      const eff = getEffCount(tId);
       const h = teacherHours.get(tId) || 0;
       if (c < minCount) minCount = c;
       if (c > maxCount) maxCount = c;
+      if (eff < minEff) minEff = eff;
+      if (eff > maxEff) maxEff = eff;
       if (h < minHours) minHours = h;
       if (h > maxHours) maxHours = h;
     }
 
-    if (maxCount - minCount === 0 && maxHours - minHours <= 1) {
+    if (maxEff - minEff === 0 && maxHours - minHours <= 1) {
       break;
     }
 
     const donors = [...teacherIds].sort((a, b) => {
-      const cDiff = (teacherCount.get(b) || 0) - (teacherCount.get(a) || 0);
+      const cDiff = getEffCount(b) - getEffCount(a);
       if (cDiff !== 0) return cDiff;
       return (teacherHours.get(b) || 0) - (teacherHours.get(a) || 0);
     });
 
     const receivers = [...teacherIds].sort((a, b) => {
-      const cDiff = (teacherCount.get(a) || 0) - (teacherCount.get(b) || 0);
+      const cDiff = getEffCount(a) - getEffCount(b);
       if (cDiff !== 0) return cDiff;
       return (teacherHours.get(a) || 0) - (teacherHours.get(b) || 0);
     });
@@ -933,10 +947,11 @@ export function generateAssignments(
       posDuration: number,
       countGapOnly: boolean
     ): boolean => {
-      const cD = teacherCount.get(dId) || 0;
-      const cR = teacherCount.get(rId) || 0;
-      if (cD >= cR + 2) return true;
-      if (!countGapOnly && cD === cR + 1) {
+      const effD = getEffCount(dId);
+      const effR = getEffCount(rId);
+      if (effD >= effR + 2) return true;
+      if (!countGapOnly && effD === effR + 1) {
+        if (belhiaId && rId === belhiaId) return false;
         const hD = teacherHours.get(dId) || 0;
         const hR = teacherHours.get(rId) || 0;
         return hD - hR > posDuration;
@@ -946,15 +961,15 @@ export function generateAssignments(
 
     const tryDirectTransferAtTier = (tier: 1 | 2 | 3 | 4 | 5, countGapOnly: boolean): boolean => {
       for (const dId of donors) {
-        const cD = teacherCount.get(dId) || 0;
-        if (cD <= minCount + (countGapOnly ? 1 : 0)) break;
+        const effD = getEffCount(dId);
+        if (effD <= minEff + (countGapOnly ? 1 : 0)) break;
         const dPositions = [...(teacherPositions.get(dId) || [])];
 
         for (const rId of receivers) {
           if (rId === dId) continue;
-          const cR = teacherCount.get(rId) || 0;
-          if (countGapOnly && cD - cR < 2) break;
-          if (!countGapOnly && cD - cR < 1) break;
+          const effR = getEffCount(rId);
+          if (countGapOnly && effD - effR < 2) break;
+          if (!countGapOnly && effD - effR < 1) break;
 
           const receiver = teacherById.get(rId)!;
           for (const pos of dPositions) {
@@ -971,15 +986,15 @@ export function generateAssignments(
 
     const tryTwoStepChainAtTier = (tier: 1 | 2 | 3 | 4 | 5, countGapOnly: boolean): boolean => {
       for (const dId of donors) {
-        const cD = teacherCount.get(dId) || 0;
-        if (cD <= minCount + (countGapOnly ? 1 : 0)) break;
+        const effD = getEffCount(dId);
+        if (effD <= minEff + (countGapOnly ? 1 : 0)) break;
         const dPositions = [...(teacherPositions.get(dId) || [])];
 
         for (const rId of receivers) {
           if (rId === dId) continue;
-          const cR = teacherCount.get(rId) || 0;
-          if (countGapOnly && cD - cR < 2) break;
-          if (!countGapOnly && cD - cR < 1) break;
+          const effR = getEffCount(rId);
+          if (countGapOnly && effD - effR < 2) break;
+          if (!countGapOnly && effD - effR < 1) break;
 
           const receiver = teacherById.get(rId)!;
 
@@ -993,7 +1008,8 @@ export function generateAssignments(
 
               for (const posA of dPositions) {
                 const netDurationDelta = posA.duration - posB.duration;
-                if (cD === cR + 1) {
+                if (effD === effR + 1) {
+                  if (belhiaId && rId === belhiaId) continue;
                   // Only swap for pure hours balancing if count stays balanced and hours strictly improve
                   const hD = teacherHours.get(dId) || 0;
                   const hR = teacherHours.get(rId) || 0;
@@ -1015,7 +1031,7 @@ export function generateAssignments(
     // Equal-count duration balancing (strictly at tier 2 so rules are NEVER broken for hours tweaks)
     const tryDurationEqualizationSwap = (tier: 1 | 2): boolean => {
       for (const dId of donors) {
-        const cD = teacherCount.get(dId) || 0;
+        const effD = getEffCount(dId);
         const hD = teacherHours.get(dId) || 0;
         if (hD <= minHours + 1) continue;
         const donor = teacherById.get(dId)!;
@@ -1023,9 +1039,10 @@ export function generateAssignments(
 
         for (const rId of receivers) {
           if (rId === dId) continue;
-          const cR = teacherCount.get(rId) || 0;
+          if (belhiaId && rId === belhiaId) continue;
+          const effR = getEffCount(rId);
           const hR = teacherHours.get(rId) || 0;
-          if (cR !== cD || hD - hR < 2) continue;
+          if (effR !== effD || hD - hR < 2) continue;
           const receiver = teacherById.get(rId)!;
           const rPositions = [...(teacherPositions.get(rId) || [])];
 
@@ -1054,8 +1071,8 @@ export function generateAssignments(
     }
 
     // 2) Only when a true duty-count gap >= 2 remains, progressively relax soft tiers (3 -> 4 -> 5)
-    //    strictly with countGapOnly=true so cD - cR === 1 never triggers rule violations
-    if (!improved && maxCount - minCount >= 2) {
+    //    strictly with countGapOnly=true so effD - effR === 1 never triggers rule violations
+    if (!improved && maxEff - minEff >= 2) {
       for (const tier of [3, 4, 5] as const) {
         if (tryDirectTransferAtTier(tier, true) || tryTwoStepChainAtTier(tier, true)) {
           improved = true;
@@ -1169,6 +1186,7 @@ export function generateAssignments(
             if (tB === tA) continue;
             const cB = teacherCount.get(tB) || 0;
             if (cB + 1 > curMaxCount) continue;
+            if (belhiaId && tB === belhiaId && cB + 1 >= curMaxCount) continue;
             if (cB + 1 - (cA - 1) >= 2) continue;
 
             const teacherB = teacherById.get(tB)!;

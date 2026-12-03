@@ -112,6 +112,7 @@ try { db.exec("ALTER TABLE teachers ADD COLUMN isExempt INTEGER DEFAULT 0;"); } 
 try { db.exec("ALTER TABLE teachers ADD COLUMN exemptReason TEXT DEFAULT '';"); } catch(e) {}
 try { db.exec("ALTER TABLE halls ADD COLUMN proctorsCount INTEGER;"); } catch(e) {}
 try { db.exec("ALTER TABLE halls ADD COLUMN assignedLevel TEXT DEFAULT 'all';"); } catch(e) {}
+try { db.exec("UPDATE teachers SET specialty = '' WHERE TRIM(specialty) = 'عام';"); } catch(e) {}
 
 // Insert default an admin user if not exists
 const checkUser = db.prepare("SELECT * FROM accounts WHERE username = ?").get("admin");
@@ -577,7 +578,7 @@ async function startServer() {
           stmt.run(
             id,
             String(item.name).trim(),
-            item.specialty && String(item.specialty).trim() !== '' ? String(item.specialty).trim() : 'عام',
+            item.specialty && String(item.specialty).trim() !== '' && String(item.specialty).trim() !== 'عام' ? String(item.specialty).trim() : '',
             Number(item.seniority) || 0,
             item.email || '',
             Number(item.totalHours) || 0,
@@ -831,7 +832,7 @@ async function startServer() {
           insertTeacher.run(
             String(t.id || `t_${Date.now()}_${i}`),
             String(t.name).trim(),
-            String(t.specialty || 'عام').trim(),
+            t.specialty && String(t.specialty).trim() !== '' && String(t.specialty).trim() !== 'عام' ? String(t.specialty).trim() : '',
             Number(t.seniority) || 0,
             String(t.email || ''),
             Number(t.totalHours) || 0,

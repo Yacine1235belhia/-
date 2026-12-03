@@ -33,7 +33,19 @@ export default function ExcelImportModal({ isOpen, onClose, fileBuffer, data, ex
       return;
     }
     try {
-      const wb = XLSX.read(fileBuffer, { type: 'array' });
+      let wb: XLSX.WorkBook;
+      if (fileBuffer instanceof ArrayBuffer) {
+        try {
+          wb = XLSX.read(fileBuffer, { type: 'array' });
+        } catch {
+          const binary = String.fromCharCode(...new Uint8Array(fileBuffer));
+          wb = XLSX.read(binary, { type: 'binary' });
+        }
+      } else if (typeof fileBuffer === 'string') {
+        wb = XLSX.read(fileBuffer, { type: 'string' });
+      } else {
+        wb = XLSX.read(fileBuffer, { type: 'binary' });
+      }
       setWorkbook(wb);
       if (wb.SheetNames.length > 0) {
         setActiveSheetName(wb.SheetNames[0]);

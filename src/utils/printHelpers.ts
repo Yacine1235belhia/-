@@ -154,7 +154,7 @@ export function generateConvocationsHtml(
                 استدعاء لحراسة: <span style="font-weight:800; text-decoration:underline;">${card.sessionTitle}</span>
               </td>
               <td style="text-align:left; font-size:8.5pt; font-weight:bold; line-height:1.25; vertical-align:middle; border:none; padding:0; white-space:nowrap;">
-                الأستاذ(ة): <span style="font-size:9.5pt; font-weight:800; text-decoration:underline;">${card.teacher.name}</span> (${card.teacher.specialty})
+                الأستاذ(ة): <span style="font-size:9.5pt; font-weight:800; text-decoration:underline;">${card.teacher.name}</span>${card.teacher.specialty && card.teacher.specialty !== 'عام' ? ` (${card.teacher.specialty})` : ''}
               </td>
             </tr>
           </table>
@@ -420,16 +420,18 @@ export function generateMasterGridHtml(
   exams: Exam[],
   assignments: Assignment[],
   halls: Hall[],
-  settings: PrintSettings
+  settings: PrintSettings,
+  orientation: 'landscape' | 'portrait' = 'landscape',
+  fitOnePage: boolean = true
 ): string {
   const timeSlots = groupExamsByTimeSlot(exams, settings);
 
   const teacherCount = teachers.length;
 
   // Auto-fit font size and padding so all teachers fit on ONE page
-  const fontSize = teacherCount > 25 ? '7pt' : (teacherCount > 16 ? '8pt' : '9pt');
-  const subFontSize = teacherCount > 25 ? '6pt' : '7pt';
-  const cellPadding = teacherCount > 25 ? '1px 2px' : (teacherCount > 16 ? '2px 3px' : '3px 4px');
+  const fontSize = fitOnePage ? (teacherCount > 25 ? '6pt' : (teacherCount > 16 ? '7pt' : '8pt')) : (teacherCount > 25 ? '7pt' : '9pt');
+  const subFontSize = fitOnePage ? (teacherCount > 25 ? '5pt' : '6pt') : '7pt';
+  const cellPadding = fitOnePage ? (teacherCount > 25 ? '1px 1px' : '1px 2px') : '3px 4px';
 
   const colors = [
     { bg: '#dbeafe', text: '#1e40af' }, // blue
@@ -487,7 +489,7 @@ export function generateMasterGridHtml(
       <tr>
         <td style="border:1px solid #000; padding:${cellPadding}; font-weight:bold; font-size:${fontSize}; text-align:center; background:#f8fafc;">${idx + 1}</td>
         <td style="border:1px solid #000; padding:${cellPadding}; font-weight:bold; font-size:${fontSize}; text-align:right; white-space:nowrap;">${t.name}</td>
-        <td style="border:1px solid #000; padding:${cellPadding}; font-size:${subFontSize}; text-align:right; color:#475569; white-space:nowrap;">${t.specialty}</td>
+        <td style="border:1px solid #000; padding:${cellPadding}; font-size:${subFontSize}; text-align:right; color:#475569; white-space:nowrap;">${t.specialty && t.specialty !== 'عام' ? t.specialty : ''}</td>
         ${cells}
       </tr>
     `;
@@ -526,7 +528,7 @@ export function generateMasterGridHtml(
     </table>
   `;
 
-  return wrapHtmlPage(bodyContent, 'الجدول العام الملون لجميع الأساتذة', 'A4 landscape');
+  return wrapHtmlPage(bodyContent, 'الجدول العام الملون لجميع الأساتذة', orientation === 'landscape' ? 'A4 landscape' : 'A4 portrait');
 }
 
 // 4. Daily Attendance & Signature Sheet (محضر حضور وإمضاء الأساتذة اليومي)
@@ -592,7 +594,7 @@ export function generateDailySignSheetHtml(
     <tr>
       <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold; font-size:10px;">${idx + 1}</td>
       <td style="border:1px solid #000; padding:4px; font-weight:bold; font-size:10.5px;">${item.teacher?.name || 'محذوف'}</td>
-      <td style="border:1px solid #000; padding:4px; font-size:9.5px; color:#334155;">${item.teacher?.specialty || 'غير محدد'}</td>
+      <td style="border:1px solid #000; padding:4px; font-size:9.5px; color:#334155;">${item.teacher?.specialty && item.teacher.specialty !== 'عام' ? item.teacher.specialty : ''}</td>
       <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold; font-size:10.5px; background:#f8fafc;">
         <div>${item.hall?.name ? (item.hall.name.includes('قاعة') ? item.hall.name : `قاعة ${item.hall.name}`) : 'غير محددة'}</div>
         ${item.cohortsLabel ? `<div style="font-size:8px; color:#334155; font-weight:600; margin-top:1px;">${item.cohortsLabel}</div>` : ''}
@@ -606,7 +608,7 @@ export function generateDailySignSheetHtml(
     <tr style="background:#fffbeb;">
       <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold; font-size:10px; color:#92400e;">احتياط ${idx + 1}</td>
       <td style="border:1px solid #000; padding:4px; font-weight:bold; font-size:10.5px; color:#92400e;">${item.teacher?.name || 'محذوف'}</td>
-      <td style="border:1px solid #000; padding:4px; font-size:9.5px; color:#334155;">${item.teacher?.specialty || 'غير محدد'}</td>
+      <td style="border:1px solid #000; padding:4px; font-size:9.5px; color:#334155;">${item.teacher?.specialty && item.teacher.specialty !== 'عام' ? item.teacher.specialty : ''}</td>
       <td style="border:1px solid #000; padding:4px; text-align:center; font-weight:bold; font-size:9.5px; background:#fef3c7; color:#92400e;">
         حارس احتياط
       </td>

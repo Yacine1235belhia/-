@@ -17,6 +17,7 @@ import {
   Unlink,
   Save,
   AlertTriangle,
+  Lock,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import * as XLSX from 'xlsx';
@@ -509,6 +510,10 @@ export default function ClassesAndCohortsPage({ onGoToProctoring }: { onGoToProc
   };
 
   const handleProceedFromStep1 = async () => {
+    if (totalConfiguredSections === 0) {
+      toast.error('يرجى تحديد عدد الأقسام (1 فأكثر) لشعبة واحدة على الأقل قبل الانتقال إلى الخطوة 2');
+      return;
+    }
     if (cohorts.length === 0 || configsDirty) {
       const generated = generateCohortsFromConfig();
       if (!generated) return;
@@ -516,6 +521,60 @@ export default function ClassesAndCohortsPage({ onGoToProctoring }: { onGoToProc
     }
     await refreshHallsFromServer();
     setCurrentStep(2);
+  };
+
+  const handleProceedFromStep2 = () => {
+    if (sortedHalls.length === 0) {
+      toast.error('لا توجد قاعات مدرجة بعد. يرجى إضافة قاعة واحدة على الأقل قبل المتابعة');
+      return;
+    }
+    if (assignedHallsCount === 0) {
+      toast.error('يرجى تخصيص قاعة واحدة على الأقل بالأقسام أو الأفواج قبل الانتقال إلى المراجعة والحفظ');
+      return;
+    }
+    setCurrentStep(3);
+  };
+
+  const isStep1Complete = totalConfiguredSections > 0 && cohorts.length > 0 && !configsDirty;
+  const isStep2Complete = isStep1Complete && sortedHalls.length > 0 && assignedHallsCount > 0;
+
+  const isInnerStepUnlocked = (step: WizardStep): boolean => {
+    if (step === 1) return true;
+    if (step === 2) return isStep1Complete;
+    return isStep2Complete;
+  };
+
+  const handleSelectWizardStep = (step: WizardStep) => {
+    if (step === 1) {
+      setCurrentStep(1);
+      return;
+    }
+    if (step === 2) {
+      if (!isStep1Complete) {
+        toast.error(
+          totalConfiguredSections === 0
+            ? 'يرجى تحديد عدد الأقسام (1 فأكثر) لشعبة واحدة على الأقل في الخطوة 1 أولاً'
+            : 'يرجى إكمال الخطوة 1 والضغط على «توليد الأقسام والانتقال لتخصيص القاعات» أولاً',
+          { id: 'cohorts-step-lock' }
+        );
+        return;
+      }
+      setCurrentStep(2);
+      return;
+    }
+    if (!isStep1Complete) {
+      toast.error('يرجى إكمال الخطوة 1 وتوليد الأقسام أولاً قبل الانتقال إلى الخطوات التالية', {
+        id: 'cohorts-step-lock',
+      });
+      return;
+    }
+    if (!isStep2Complete) {
+      toast.error('لا يمكن الانتقال للمراجعة والحفظ قبل تخصيص قاعة واحدة على الأقل في الخطوة 2', {
+        id: 'cohorts-step-lock',
+      });
+      return;
+    }
+    setCurrentStep(3);
   };
 
   // Assign or replace a specific slot (0 = primary, 1 = merged partner) inside a Hall row
@@ -1014,46 +1073,49 @@ export default function ClassesAndCohortsPage({ onGoToProctoring }: { onGoToProc
             },
           ]).map(item => {
             const isActive = currentStep === item.step;
-            const isCompleted = currentStep > item.step || (item.step === 3 && savedSuccess);
-            const canClick =
-              item.step === 1 ||
-              cohorts.length > 0 ||
-              (item.step === 2 && totalConfiguredSections > 0);
+            const unlocked = isInnerStepUnlocked(item.step);
+            const isCompleted =
+              (item.step === 1 && isStep1Complete && !isActive) ||
+              (item.step === 2 && isStep2Complete && !isActive) ||
+              (item.step === 3 && savedSuccess && !isActive);
 
             return (
               <button
                 key={item.step}
                 type="button"
-                disabled={!canClick}
-                onClick={() => {
-                  if (item.step === 2 && (cohorts.length === 0 || configsDirty)) {
-                    handleProceedFromStep1();
-                    return;
-                  }
-                  setCurrentStep(item.step);
-                }}
-                className={`text-right p-3.5 rounded-2xl border transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                onClick={() => handleSelectWizardStep(item.step)}
+                className={`text-right p-3.5 rounded-2xl border transition-colors flex items-center justify-between gap-3 ${
                   isActive
-                    ? 'bg-[#0099FF]/15 border-[#0099FF] text-white'
+                    ? 'bg-[#0099FF]/15 border-[#0099FF] text-white cursor-pointer'
+                    : !unlocked
+                    ? 'bg-[#091021]/60 border-slate-800/70 text-slate-500 opacity-70 cursor-not-allowed'
                     : isCompleted
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200 hover:bg-emerald-500/15'
-                    : 'bg-[#091021] border-slate-800 text-slate-400 hover:text-white'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200 hover:bg-emerald-500/15 cursor-pointer'
+                    : 'bg-[#091021] border-slate-800 text-slate-300 hover:text-white cursor-pointer'
                 }`}
               >
                 <div className="min-w-0">
                   <div className="text-xs font-black truncate">{item.title}</div>
                   <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums truncate">{item.subtitle}</div>
                 </div>
-                <div
-                  className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black shrink-0 tabular-nums ${
-                    isActive
-                      ? 'bg-[#0099FF] text-white'
-                      : isCompleted
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-[#121E36] text-slate-400'
-                  }`}
-                >
-                  {isCompleted && !isActive ? '✓' : item.step}
+                <div className="shrink-0">
+                  {!unlocked ? (
+                    <div className="w-7 h-7 rounded-xl bg-[#121E36] text-slate-500 flex items-center justify-center">
+                      <Lock size={14} />
+                    </div>
+                  ) : isCompleted ? (
+                    <div className="w-7 h-7 rounded-xl bg-emerald-600/20 text-emerald-400 flex items-center justify-center">
+                      <CheckCircle2 size={16} />
+                    </div>
+                  ) : (
+                    <div
+                      className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black tabular-nums ${
+                        isActive ? 'bg-[#0099FF] text-white' : 'bg-[#121E36] text-slate-300'
+                      }`}
+                    >
+                      {item.step}
+                    </div>
+                  )}
                 </div>
               </button>
             );
@@ -1260,8 +1322,13 @@ export default function ClassesAndCohortsPage({ onGoToProctoring }: { onGoToProc
               <button
                 type="button"
                 onClick={handleProceedFromStep1}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#0099FF] hover:bg-sky-500 text-white text-xs font-black transition-colors cursor-pointer whitespace-nowrap"
+                className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-black transition-colors whitespace-nowrap ${
+                  totalConfiguredSections > 0
+                    ? 'bg-[#0099FF] hover:bg-sky-500 text-white cursor-pointer'
+                    : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed'
+                }`}
               >
+                {totalConfiguredSections === 0 && <Lock size={14} />}
                 <span>{cohorts.length === 0 || configsDirty ? 'توليد الأقسام والانتقال لتخصيص القاعات' : 'التالي: تخصيص القاعات والأفواج'}</span>
                 <ArrowLeft size={15} />
               </button>
@@ -1665,9 +1732,14 @@ export default function ClassesAndCohortsPage({ onGoToProctoring }: { onGoToProc
 
               <button
                 type="button"
-                onClick={() => setCurrentStep(3)}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#0099FF] hover:bg-sky-500 text-white text-xs font-black transition-colors cursor-pointer"
+                onClick={handleProceedFromStep2}
+                className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-black transition-colors ${
+                  isStep2Complete
+                    ? 'bg-[#0099FF] hover:bg-sky-500 text-white cursor-pointer'
+                    : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed'
+                }`}
               >
+                {!isStep2Complete && <Lock size={14} />}
                 <span>التالي: المراجعة والحفظ النهائي</span>
                 <ArrowLeft size={15} />
               </button>

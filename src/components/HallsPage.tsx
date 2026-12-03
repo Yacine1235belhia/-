@@ -7,7 +7,7 @@ import {
   DoorOpen, Trash2, Edit2, Plus, Info, RefreshCw, Upload, Download, 
   Users, UserCheck, Shuffle, ArrowRightLeft, FileSpreadsheet, Printer, 
   CheckCircle2, Sparkles, Filter, Search, Layers, Calendar, GraduationCap,
-  BookOpen, Eye, X, Check, FileText, ShieldCheck
+  BookOpen, Eye, X, Check, FileText, ShieldCheck, ArrowLeft
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'motion/react';
@@ -248,7 +248,7 @@ function isLanguagesStudent(st: { stream?: string; subSpecialty?: string; classG
   );
 }
 
-export default function HallsPage() {
+export default function HallsPage({ onGoNext }: { onGoNext?: () => void }) {
   const [activeTab, setActiveTab] = useState<'halls' | 'students' | 'cohorts' | 'calling_lists' | 'timetables'>('halls');
   
   // Data states
@@ -3282,6 +3282,37 @@ export default function HallsPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {onGoNext && (
+        <div className="bg-[#0D162A] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 print:hidden">
+          <div className="text-xs font-bold text-slate-300">
+            {halls.length > 0 ? (
+              <span className="text-emerald-300">
+                ✓ تم إعداد {halls.length} قاعة — يمكنك الانتقال للخطوة التالية (الأقسام والتفويج والقاعات).
+              </span>
+            ) : (
+              <span className="text-amber-300">
+                يرجى إضافة قاعة امتحان واحدة على الأقل قبل الانتقال إلى خانة الأقسام.
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (halls.length === 0) {
+                toast.error('يرجى إضافة قاعات الامتحان أولاً قبل الانتقال للخطوة التالية');
+                return;
+              }
+              onGoNext();
+            }}
+            disabled={halls.length === 0}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-black text-xs shadow-lg transition-all cursor-pointer disabled:cursor-not-allowed shrink-0"
+          >
+            <span>التالي: الأقسام والتفويج والقاعات</span>
+            <ArrowLeft size={15} />
+          </button>
         </div>
       )}
 

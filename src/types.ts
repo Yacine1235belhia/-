@@ -76,6 +76,7 @@ export interface SystemSettings {
   examStartDate?: string;
   examEndDate?: string;
   selectedLevels?: string[];
+  infoStepCompleted?: boolean;
 }
 
 export interface Student {
